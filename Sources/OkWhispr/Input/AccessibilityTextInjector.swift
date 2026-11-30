@@ -4,8 +4,9 @@ import AppKit
 
 /// Direct text insertion via macOS Accessibility API.
 ///
-/// Tries to set the value of the currently focused AXTextField / AXTextArea
-/// without touching the pasteboard. Requires Accessibility permission.
+/// Inserts text at the cursor of the currently focused AXTextField /
+/// AXTextArea (replacing only the current selection) without touching the
+/// pasteboard. Requires Accessibility permission.
 /// Returns true on success, false if the element is not suitable or the set
 /// operation fails.
 enum AccessibilityTextInjector {
@@ -30,6 +31,10 @@ enum AccessibilityTextInjector {
             AppLogger.log("AccessibilityTextInjector: could not get focused element, result=\(focusedResult.rawValue)")
             return false
         }
+        guard CFGetTypeID(raw) == AXUIElementGetTypeID() else {
+            AppLogger.log("AccessibilityTextInjector: focused element is not an AXUIElement")
+            return false
+        }
         let element = raw as! AXUIElement
 
         // Determine role
@@ -40,15 +45,77 @@ enum AccessibilityTextInjector {
             return false
         }
 
-        let allowedRoles: Set<String> = ["AXTextField", "AXTextArea", "AXSecureTextField"]
+        let allowedRoles: Set<String> = ["AXTextField", "AXTextArea"]
         guard allowedRoles.contains(role) else {
             AppLogger.log("AccessibilityTextInjector: role \(role) not injectable")
             return false
         }
 
-        let setResult = AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, text as CFTypeRef)
-        let success = setResult == .success
-        AppLogger.log("AccessibilityTextInjector: role=\(role) setResult=\(setResult.rawValue) success=\(success)")
-        return success
+        // Secure text fields are left to the pasteboard fallback: they do not
+        // expose their value, so the insertion cannot be verified. They report
+        // role AXTextField, so the subrole has to be checked.
+        var subroleValue: AnyObject?
+        if AXUIElementCopyAttributeValue(element, kAXSubroleAttribute as CFString, &subroleValue) == .success,
+           let subrole = subroleValue as? String,
+           subrole == (kAXSecureTextFieldSubrole as String) {
+            AppLogger.log("AccessibilityTextInjector: secure text field, using fallback")
+            return false
+        }
+
+        // Insert at the cursor by replacing the current selection. Setting
+        // kAXValueAttribute would replace the whole content of the field.
+        var settable: DarwinBoolean = false
+        guard AXUIElementIsAttributeSettable(element, kAXSelectedTextAttribute as CFString, &settable) == .success,
+              settable.boolValue else {
+            AppLogger.log("AccessibilityTextInjector: role=\(role) selected text not settable")
+            return false
+        }
+
+        // Only use AX insertion when the result can be verified. Without a
+        // readable value, an app that falsely reports success would silently
+        // drop the transcript.
+        guard let before = currentValue(of: element) else {
+            AppLogger.log("AccessibilityTextInjector: role=\(role) value not readable, using fallback")
+            return false
+        }
+
+        let setResult = AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, text as CFTypeRef)
+        guard setResult == .success else {
+            AppLogger.log("AccessibilityTextInjector: role=\(role) setResult=\(setResult.rawValue)")
+            return false
+        }
+
+        // Some apps report success without changing anything, others (web
+        // views, Electron) apply the change asynchronously. Poll briefly so a
+        // late update is not mistaken for a failure, which would paste twice.
+        if waitForValueChange(of: element, from: before) {
+            AppLogger.log("AccessibilityTextInjector: role=\(role) inserted at cursor")
+            return true
+        }
+
+        AppLogger.log("AccessibilityTextInjector: role=\(role) reported success but value unchanged")
+        return false
+    }
+
+    private static func waitForValueChange(of element: AXUIElement, from before: String) -> Bool {
+        let pollInterval: TimeInterval = 0.02
+        let maxAttempts = 5
+        for attempt in 0...maxAttempts {
+            if let after = currentValue(of: element), after != before {
+                return true
+            }
+            if attempt < maxAttempts {
+                Thread.sleep(forTimeInterval: pollInterval)
+            }
+        }
+        return false
+    }
+
+    private static func currentValue(of element: AXUIElement) -> String? {
+        var value: AnyObject?
+        guard AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &value) == .success else {
+            return nil
+        }
+        return value as? String
     }
 }
