@@ -20,6 +20,9 @@ final class AudioRecorder: @unchecked Sendable {
         let samples: [Float]
         let sampleRate: Double
         let durationSeconds: Double
+        /// Peak RMS of the whole capture, tracked on the audio thread. Used to
+        /// gate transcription on real speech energy (see `AppState.endRecording`).
+        let peakRms: Float
     }
 
     private var engine = AVAudioEngine()
@@ -29,6 +32,8 @@ final class AudioRecorder: @unchecked Sendable {
     private let lock = NSLock()
     private var buffer: [Float] = []
     private var captureRate: Double = 16_000
+    /// Peak RMS seen so far in the current capture (linear amplitude).
+    private var peakRms: Float = 0
 
     private(set) var isRecording = false
 
@@ -75,6 +80,7 @@ final class AudioRecorder: @unchecked Sendable {
 
         lock.lock()
         buffer.removeAll(keepingCapacity: false)
+        peakRms = 0
         lock.unlock()
 
         let input = engine.inputNode
@@ -91,9 +97,14 @@ final class AudioRecorder: @unchecked Sendable {
             let frameCount = Int(avBuffer.frameLength)
             let mono = UnsafeBufferPointer(start: channelData[0], count: frameCount)
             let chunk = Array(mono)
+            var rms: Float = 0
+            vDSP_rmsqv(channelData[0], 1, &rms, vDSP_Length(frameCount))
+            self.lock.lock()
+            if rms > self.peakRms {
+                self.peakRms = rms
+            }
+            self.lock.unlock()
             if let onLevel = self.onLevel {
-                var rms: Float = 0
-                vDSP_rmsqv(channelData[0], 1, &rms, vDSP_Length(frameCount))
                 onLevel(rms)
             }
             self.lock.lock()
@@ -116,11 +127,12 @@ final class AudioRecorder: @unchecked Sendable {
         stopInternal()
         lock.lock()
         let samples = buffer
+        let peak = peakRms
         buffer.removeAll(keepingCapacity: false)
         let rate = max(captureRate, 1)
         lock.unlock()
         let duration = Double(samples.count) / rate
-        return Capture(samples: samples, sampleRate: rate, durationSeconds: duration)
+        return Capture(samples: samples, sampleRate: rate, durationSeconds: duration, peakRms: peak)
     }
 
     /// Fired on the main queue when the default input or device topology

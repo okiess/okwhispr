@@ -87,6 +87,18 @@ struct SettingsView: View {
             }
             .help(L.settingsMinTalkHelp)
 
+            HStack {
+                Text(L.settingsSpeechThreshold)
+                Picker("", selection: $settings.speechThresholdDb) {
+                    Text(L.settingsDb(-50)).tag(-50.0)
+                    Text(L.settingsDb(-40)).tag(-40.0)
+                    Text(L.settingsDb(-30)).tag(-30.0)
+                }
+                .labelsHidden()
+                Text(L.settingsDbNote).foregroundStyle(.secondary)
+            }
+            .help(L.settingsSpeechThresholdHelp)
+
             Divider()
             Text(L.settingsShortcut).font(.headline)
             Picker(L.settingsHotkeyPicker, selection: $settings.hotkey) {

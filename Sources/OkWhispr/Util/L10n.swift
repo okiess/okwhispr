@@ -189,6 +189,20 @@ enum L {
         de("Schützt vor versehentlichen Tastendrücken, die die Aufnahme starten und beenden.",
            en: "Guards against accidental key taps that start and stop recording.")
     }
+    static var settingsSpeechThreshold: String {
+        de("Sprechschwelle", en: "Speech threshold")
+    }
+    static func settingsDb(_ db: Int) -> String {
+        "\(db) dBFS"
+    }
+    static var settingsDbNote: String {
+        de("Leiseres Diktat wird ignoriert",
+           en: "Quieter capture is ignored")
+    }
+    static var settingsSpeechThresholdHelp: String {
+        de("Aufnahmen, deren Lautstärke unter diesem Pegel bleibt, werden als Stille verworfen und nicht transkribiert. Niedriger = empfindlicher (leisere Sprache zählt), höher = selektiver. Eingabegeräte haben unterschiedliche Grundrauschen (eingebautes Mikrofon vs. AirPods).",
+           en: "Captures whose level stays below this are discarded as silence and not transcribed. Lower is more sensitive (quieter speech counts), higher is more selective. Input devices have different noise floors (built-in mic vs. AirPods).")
+    }
     static var settingsShortcut: String {
         de("Tastenkürzel", en: "Shortcut")
     }

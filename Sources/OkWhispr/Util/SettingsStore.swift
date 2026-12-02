@@ -17,6 +17,7 @@ final class SettingsStore: ObservableObject {
         static let pasteAfter = "sw.pasteAfter"
         static let silenceGuardMs = "sw.silenceGuardMs"
         static let showOverlay = "sw.showOverlay"
+        static let speechThresholdDb = "sw.speechThresholdDb"
     }
 
     // Defaults are applied lazily so the store stays usable before first launch.
@@ -61,6 +62,14 @@ final class SettingsStore: ObservableObject {
     var silenceGuardMs: Int {
         get { defaults.object(forKey: Keys.silenceGuardMs) as? Int ?? 350 }
         set { defaults.set(newValue, forKey: Keys.silenceGuardMs); objectWillChange.send() }
+    }
+
+    /// Speech-energy threshold in dBFS. A capture whose peak RMS stays below
+    /// this is treated as silence and discarded without transcribing. Lower is
+    /// more sensitive (allows quieter speech); higher is more selective.
+    var speechThresholdDb: Double {
+        get { defaults.object(forKey: Keys.speechThresholdDb) as? Double ?? -40.0 }
+        set { defaults.set(newValue, forKey: Keys.speechThresholdDb); objectWillChange.send() }
     }
 
     /// When true, a floating animated pill is shown at the bottom center of the

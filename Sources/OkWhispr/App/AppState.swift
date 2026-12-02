@@ -300,6 +300,18 @@ final class AppState: ObservableObject {
             return
         }
 
+        // Discard captures whose peak level stayed below the speech threshold,
+        // so an idle hotkey press does not feed silence to the ASR model (which
+        // would hallucinate text). The gate uses the whole clip's peak, so a
+        // quiet first word is kept as long as any part has speech energy.
+        let thresholdDb = settings.speechThresholdDb
+        let peakDb = 20.0 * log10(max(Double(capture.peakRms), 1e-10))
+        if peakDb < thresholdDb {
+            phase = .idle
+            AppLogger.log("discarded silent capture (peak \(String(format: "%.1f", peakDb)) dBFS < \(String(format: "%.1f", thresholdDb)) dBFS)")
+            return
+        }
+
         phase = .transcribing
         let language = settings.language
         let autoPaste = settings.pasteAfter
