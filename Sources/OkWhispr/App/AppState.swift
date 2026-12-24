@@ -1,11 +1,12 @@
 import Foundation
 import AVFoundation
 import AppKit
+import Combine
 import OkWhisprCore
 
 /// The app's orchestration layer. Owns the recorder, the current transcriber,
 /// the hotkey, and the permission state. Everything is main-actor because the
-/// Carbon hotkey callbacks arrive on the main run loop.
+/// hotkey callbacks arrive on the main run loop.
 @MainActor
 final class AppState: ObservableObject {
 
@@ -27,6 +28,9 @@ final class AppState: ObservableObject {
     @Published var inputMonitoringGranted = false
     @Published var currentEngine = TranscriptionEngine.cohere
     @Published var modelReady = false
+
+    /// Short messages for the overlay when a dictation did not work.
+    let overlayNotices = PassthroughSubject<String, Never>()
 
     /// Decides what happens next; `perform` carries it out.
     private var flow = DictationFlow()
@@ -159,6 +163,7 @@ final class AppState: ObservableObject {
             let granted = await Permissions.requestMicrophone()
             refreshPermissions()
             errorMessage = granted ? nil : L.errMicNotGranted
+            if !granted { overlayNotices.send(L.errMicRequired) }
         }
     }
 
@@ -390,9 +395,9 @@ final class AppState: ObservableObject {
     }
 
     private func show(_ notice: DictationNotice) {
-        let message = L.notice(notice)
         AppLogger.log("notice: \(notice)")
-        errorMessage = message
+        errorMessage = L.notice(notice)
+        overlayNotices.send(L.shortNotice(notice))
     }
 
     private func transcribe(session: DictationFlow.Session) {

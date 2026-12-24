@@ -30,8 +30,9 @@ final class AudioLevelMeter: ObservableObject {
     }
 }
 
-/// A floating pill at the bottom center of the active screen that shows live
-/// audio bars while listening and a calm wave while transcribing.
+/// A floating pill at the bottom center of the active screen. It is dimmed until
+/// the microphone delivers audio, shows live audio bars while listening, a calm
+/// wave while transcribing, and a short notice when a dictation did not work.
 ///
 /// The panel never takes focus and ignores the mouse, so the paste into the
 /// frontmost app keeps working.
@@ -44,7 +45,11 @@ final class RecordingOverlayController {
     private var cancellables = Set<AnyCancellable>()
     private var hideGeneration = 0
 
-    private static let panelSize = NSSize(width: 220, height: 80)
+    /// Wide enough for a notice; the pill itself is narrower.
+    private static let panelSize = NSSize(width: 420, height: 80)
+    /// A quick shortcut or tap of the hotkey should not flash the overlay.
+    private static let appearDelay: TimeInterval = 0.15
+    private static let noticeDuration: TimeInterval = 2.2
     /// Distance from the bottom of the visible frame (above the Dock).
     private static let bottomInset: CGFloat = 18
 
@@ -55,18 +60,30 @@ final class RecordingOverlayController {
             .receive(on: RunLoop.main)
             .sink { [weak self] phase in self?.update(for: phase) }
             .store(in: &cancellables)
+        appState.overlayNotices
+            .receive(on: RunLoop.main)
+            .sink { [weak self] text in self?.show(notice: text) }
+            .store(in: &cancellables)
     }
 
     private func update(for phase: AppState.Phase) {
         switch phase {
         case .idle:
             hide()
-        case .starting, .listening:
+        case .starting:
+            guard SettingsStore.shared.showOverlay else { return }
+            showDelayed(mode: .starting)
+        case .listening:
             guard SettingsStore.shared.showOverlay else { return }
             show(mode: .listening)
         case .transcribing:
             guard SettingsStore.shared.showOverlay else { return }
-            show(mode: .transcribing)
+            // Not visible yet means that the key was only tapped.
+            if model.visible {
+                show(mode: .transcribing)
+            } else {
+                showDelayed(mode: .transcribing)
+            }
         }
     }
 
@@ -87,12 +104,33 @@ final class RecordingOverlayController {
         }
     }
 
+    private func showDelayed(mode: OverlayModel.Mode) {
+        // Also keeps a notice that is still visible from being hidden late.
+        hideGeneration &+= 1
+        let generation = hideGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.appearDelay) { [weak self] in
+            guard let self, generation == self.hideGeneration else { return }
+            self.show(mode: mode)
+        }
+    }
+
+    private func show(notice text: String) {
+        guard SettingsStore.shared.showOverlay else { return }
+        show(mode: .notice(text))
+        let generation = hideGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.noticeDuration) { [weak self] in
+            guard let self, generation == self.hideGeneration else { return }
+            self.hide()
+        }
+    }
+
     private func hide() {
+        // Also cancels a delayed "starting" display.
+        hideGeneration &+= 1
         guard model.visible else { return }
         withAnimation(.easeIn(duration: 0.18)) {
             model.visible = false
         }
-        hideGeneration &+= 1
         let generation = hideGeneration
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
             guard let self, generation == self.hideGeneration else { return }
@@ -139,7 +177,12 @@ final class RecordingOverlayController {
 
 @MainActor
 final class OverlayModel: ObservableObject {
-    enum Mode { case listening, transcribing }
+    enum Mode: Equatable {
+        case starting
+        case listening
+        case transcribing
+        case notice(String)
+    }
     @Published var mode: Mode = .listening
     @Published var visible = false
 }
@@ -177,26 +220,48 @@ struct RecordingOverlayView: View {
                 Capsule()
                     .strokeBorder(borderGradient(time: t), lineWidth: 1.2)
 
-                HStack(spacing: 10) {
-                    Image(systemName: "mic.fill")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(micColor)
-                        .scaleEffect(micScale)
-                    HStack(alignment: .center, spacing: Self.barSpacing) {
-                        ForEach(0..<Self.barCount, id: \.self) { index in
-                            Capsule()
-                                .fill(barColor(index: index, time: t))
-                                .frame(width: Self.barWidth, height: barHeight(index: index, time: t))
+                if case .notice(let text) = model.mode {
+                    noticeLabel(text)
+                } else {
+                    HStack(spacing: 10) {
+                        Image(systemName: "mic.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(micColor)
+                            .scaleEffect(micScale)
+                        HStack(alignment: .center, spacing: Self.barSpacing) {
+                            ForEach(0..<Self.barCount, id: \.self) { index in
+                                Capsule()
+                                    .fill(barColor(index: index, time: t))
+                                    .frame(width: Self.barWidth, height: barHeight(index: index, time: t))
+                            }
                         }
                     }
                 }
             }
         }
-        .frame(width: 140, height: 38)
+        .frame(width: pillWidth, height: 38)
         .scaleEffect(model.visible ? 1 : 0.5)
         .opacity(model.visible ? 1 : 0)
         .offset(y: model.visible ? 0 : 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var pillWidth: CGFloat {
+        if case .notice = model.mode { return 340 }
+        return 140
+    }
+
+    private func noticeLabel(_ text: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.yellow)
+            Text(text)
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+        }
+        .font(.system(size: 13, weight: .medium))
+        .padding(.horizontal, 16)
     }
 
     /// A seamless, many-stop color loop around the whole border, slowly
@@ -206,6 +271,12 @@ struct RecordingOverlayView: View {
         let anchors: [(Double, Double, Double)]
         let speed: Double   // degrees per second
         switch model.mode {
+        case .starting:
+            anchors = [(0.45, 0.45, 0.48), (0.6, 0.6, 0.64)]
+            speed = 60
+        case .notice:
+            anchors = [(1.0, 0.65, 0.2), (1.0, 0.82, 0.4)]
+            speed = 40
         case .listening:
             anchors = [(1.0, 0.27, 0.42), (1.0, 0.55, 0.25), (1.0, 0.82, 0.5), (0.95, 0.35, 0.75)]
             speed = 130
@@ -238,8 +309,9 @@ struct RecordingOverlayView: View {
 
     private var micColor: Color {
         switch model.mode {
-        case .listening: return .white
+        case .listening, .notice: return .white
         case .transcribing: return .white.opacity(0.5)
+        case .starting: return .white.opacity(0.35)
         }
     }
 
@@ -258,6 +330,8 @@ struct RecordingOverlayView: View {
         let i = Double(index)
         let amount: Double
         switch model.mode {
+        case .starting, .notice:
+            amount = 0
         case .listening:
             let level = Double(meter.level)
             // Two out-of-phase sines give each bar an organic, non-repeating wobble.
@@ -274,7 +348,9 @@ struct RecordingOverlayView: View {
 
     private func barColor(index: Int, time t: Double) -> Color {
         switch model.mode {
-        case .listening:
+        case .starting:
+            return .white.opacity(0.3)
+        case .listening, .notice:
             return .white
         case .transcribing:
             let shimmer = 0.45 + 0.55 * pow(0.5 + 0.5 * sin(t * 7 - Double(index) * 0.55), 2)

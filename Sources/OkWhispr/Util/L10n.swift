@@ -383,6 +383,27 @@ enum L {
         de("Mikrofonzugriff ist erforderlich.", en: "Microphone access is required.")
     }
 
+    /// A few words for the overlay, which is only visible for about 2 s.
+    static func shortNotice(_ notice: DictationNotice) -> String {
+        switch notice {
+        case .noAudio:
+            return de("Kein Ton vom Mikrofon", en: "No audio from the microphone")
+        case .noSignal:
+            return de("Mikrofon ist stumm", en: "Microphone is silent")
+        case .tooQuiet:
+            return de("Keine Sprache erkannt", en: "No speech detected")
+        case .microphoneTimeout:
+            return de("Mikrofon reagiert nicht", en: "Microphone does not respond")
+        case .interrupted:
+            return de("Mikrofon getrennt, Text evtl. unvollständig",
+                      en: "Microphone lost, text may be incomplete")
+        case .startFailed:
+            return de("Aufnahme fehlgeschlagen", en: "Recording failed")
+        case .transcriptionFailed:
+            return de("Transkription fehlgeschlagen", en: "Transcription failed")
+        }
+    }
+
     /// Full text for a dictation that did not work, shown in the menu.
     static func notice(_ notice: DictationNotice) -> String {
         switch notice {
