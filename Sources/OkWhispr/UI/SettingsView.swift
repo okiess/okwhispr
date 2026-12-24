@@ -84,7 +84,6 @@ struct SettingsView: View {
             }
             .help(L.settingsSpeechThresholdHelp)
 
-            Divider()
             Text(L.settingsShortcut).font(.headline)
             Picker(L.settingsHotkeyPicker, selection: $settings.hotkey) {
                 ForEach(HotkeyOption.allCases, id: \.self) { option in
@@ -132,7 +131,6 @@ struct SettingsView: View {
                 .help(L.settingsUnloadHelp)
             }
 
-            Divider()
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(L.settingsModelStatus).font(.headline)
@@ -144,10 +142,8 @@ struct SettingsView: View {
                 }
             }
 
-            Divider()
             storageLocationSection
 
-            Divider()
             downloadedModelsSection
         }
         .formStyle(.grouped)
@@ -262,7 +258,6 @@ struct SettingsView: View {
             )
 
             if !allPermissionsGranted {
-                Divider()
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(L.permStillNotWorking).font(.headline)
