@@ -35,12 +35,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var recordingOverlay: RecordingOverlayController?
 
     // A retained activity keeps the app resident even though AppKit re-enables
-    // automatic termination during window restoration.
+    // automatic termination during window restoration. Do not refuse termination
+    // in applicationShouldTerminate instead: that blocks logout and restart.
     private var keepAliveActivity: NSObjectProtocol?
-
-    // Set by the menu's Quit action so we can distinguish a real user quit from
-    // the system trying to terminate a window-less menu-bar app.
-    static var userInitiatedQuit = false
 
     // Lazy so the main-actor AppState init runs on the main thread.
     lazy var appState: AppState = AppState()
@@ -94,14 +91,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         GlobalHotkey.shared.register(option: SettingsStore.shared.hotkey)
 
         AppLogger.log("OkWhispr launched. engine=\(SettingsStore.shared.engine.displayName)")
-    }
-
-    // Refuse system-initiated termination; allow only an explicit user quit.
-    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if AppDelegate.userInitiatedQuit {
-            return .terminateNow
-        }
-        return .terminateCancel
     }
 
     // Don't quit when the Settings window is closed.

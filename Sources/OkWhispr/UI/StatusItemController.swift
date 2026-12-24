@@ -181,7 +181,6 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     }
 
     @objc private func quit() {
-        AppDelegate.userInitiatedQuit = true
         NSApp.terminate(nil)
     }
 }
