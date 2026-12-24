@@ -2,7 +2,6 @@ import SwiftUI
 import AppKit
 import Carbon.HIToolbox
 
-@main
 struct OkWhisprApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
@@ -43,11 +42,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     lazy var appState: AppState = AppState()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // Hidden CLI test mode (used to validate the build end-to-end without a mic).
-        if TranscribeCLI.launchIfRequested(CommandLine.arguments) {
-            return
-        }
-
         // Menu-bar-only app: no dock icon, stay resident even with no windows.
         NSApp.setActivationPolicy(.accessory)
         keepAliveActivity = ProcessInfo.processInfo.beginActivity(
