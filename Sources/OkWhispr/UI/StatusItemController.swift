@@ -54,17 +54,21 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     private var symbol: String {
         switch appState.phase {
-        case .idle: return appState.modelStatus == .ready ? "mic" : "arrow.down.circle"
+        case .idle: return isModelReady ? "mic" : "arrow.down.circle"
         case .starting, .listening: return "mic.fill"
         case .transcribing: return "waveform"
         }
+    }
+
+    private var isModelReady: Bool {
+        appState.modelStatus == .ready || appState.modelStatus == .unloaded
     }
 
     private var tooltip: String {
         switch appState.phase {
         case .idle:
             switch appState.modelStatus {
-            case .ready: return L.tooltipReady
+            case .ready, .unloaded: return L.tooltipReady
             case .loading: return L.tooltipPreparing
             case .notDownloaded, .failed: return L.modelStatus(appState.modelStatus)
             }
@@ -141,7 +145,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         }
         switch appState.phase {
         case .idle:
-            return appState.modelStatus == .ready
+            return isModelReady
                 ? L.statusReady(languageCode: settings.language)
                 : L.modelStatus(appState.modelStatus)
         case .starting:

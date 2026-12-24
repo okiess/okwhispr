@@ -44,6 +44,9 @@ struct SettingsView: View {
         .onChange(of: settings.variant) { _, _ in
             appState.applySettings()
         }
+        .onChange(of: settings.unloadMinutes) { _, _ in
+            appState.scheduleModelUnload()
+        }
         .onChange(of: settings.hotkey) { _, newValue in
             // The release of the old key would no longer match the new tap, so
             // a capture in progress would never stop: cancel it first.
@@ -135,6 +138,13 @@ struct SettingsView: View {
                     }
                 }
                 .help(L.settingsPrecisionHelp)
+
+                Picker(L.settingsUnload, selection: $settings.unloadMinutes) {
+                    Text(L.settingsUnloadAfter(minutes: 15)).tag(15)
+                    Text(L.settingsUnloadAfter(minutes: 60)).tag(60)
+                    Text(L.settingsUnloadNever).tag(0)
+                }
+                .help(L.settingsUnloadHelp)
             }
 
             Divider()

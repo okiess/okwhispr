@@ -1,5 +1,6 @@
 import Foundation
 import CohereTranscribeASR
+import MLX
 import OkWhisprCore
 
 /// Local, fully-offline speech-to-text using the Cohere Transcribe 2B model
@@ -36,6 +37,12 @@ final class CohereTranscriber: Transcriber, @unchecked Sendable {
                 DispatchQueue.main.async { self?.onProgress?(progress) }
             }
         }
+    }
+
+    func unload() {
+        model.reset()
+        // MLX keeps released buffers for reuse, up to 2 GB.
+        queue.async { Memory.clearCache() }
     }
 
     /// The files on disk always win. With `offlineMode: false` the library asks

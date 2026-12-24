@@ -111,6 +111,8 @@ enum L {
                       en: "Downloading model… \(percent) %")
         case .ready:
             return de("Bereit", en: "Ready")
+        case .unloaded:
+            return de("Bereit (nicht im Arbeitsspeicher)", en: "Ready (not in memory)")
         case .failed(let error):
             return errModelLoad(error)
         }
@@ -253,6 +255,21 @@ enum L {
     static var settingsPrecisionHelp: String {
         de("Höhere Präzision = bessere Qualität, aber mehr Speicher und Download-Größe.",
            en: "Higher precision = better quality but more memory and download size.")
+    }
+    static var settingsUnload: String {
+        de("Speicher freigeben", en: "Free memory")
+    }
+    static func settingsUnloadAfter(minutes: Int) -> String {
+        minutes < 60
+            ? de("nach \(minutes) Minuten Pause", en: "after \(minutes) minutes of inactivity")
+            : de("nach 1 Stunde Pause", en: "after 1 hour of inactivity")
+    }
+    static var settingsUnloadNever: String {
+        de("nie", en: "never")
+    }
+    static var settingsUnloadHelp: String {
+        de("Das Modell belegt etwa 1,8 GB. Nach einer Pause wird es beim nächsten Diktat neu geladen, während du sprichst.",
+           en: "The model uses about 1.8 GB. After a pause it is loaded again with the next dictation, while you speak.")
     }
     static var settingsModelStatus: String {
         de("Modellstatus", en: "Model status")

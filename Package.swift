@@ -8,12 +8,15 @@ let package = Package(
     dependencies: [
         // On-device speech recognition engine: Cohere Transcribe 2B via MLX.
         .package(url: "https://github.com/soniqo/speech-swift", branch: "main"),
+        // Already used by speech-swift. Needed to release the memory of a model.
+        .package(url: "https://github.com/ml-explore/mlx-swift", from: "0.31.0"),
     ],
     targets: [
         .executableTarget(
             name: "OkWhispr",
             dependencies: [
                 .product(name: "CohereTranscribeASR", package: "speech-swift"),
+                .product(name: "MLX", package: "mlx-swift"),
                 "OkWhisprCore",
             ],
             // Keep lenient Swift 5 concurrency semantics so the AppKit / Carbon /

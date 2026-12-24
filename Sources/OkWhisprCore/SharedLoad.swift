@@ -22,6 +22,14 @@ public final class SharedLoad<Key: Equatable & Sendable, Value: Sendable>: @unch
     /// The value, if a load has completed.
     public var value: Value? { lock.withLock { loaded?.value } }
 
+    /// Forgets the value. A load that is still running no longer counts.
+    public func reset() {
+        lock.withLock {
+            current = nil
+            loaded = nil
+        }
+    }
+
     public func load(_ key: Key, using operation: @escaping @Sendable () async throws -> Value) async throws -> Value {
         let load = lock.withLock { () -> Load in
             if let current, current.key == key { return current }

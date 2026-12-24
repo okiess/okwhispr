@@ -18,6 +18,10 @@ protocol Transcriber: AnyObject {
     /// "de" or "en". Concurrent calls share one load.
     func ensureLoaded(language: String) async throws
 
+    /// Releases the memory of the model. `ensureLoaded` loads it again. Must not
+    /// be called during a transcription.
+    func unload()
+
     /// Transcribes a mono Float32 clip. May resample internally.
     /// Returns the transcript (empty string on no speech).
     func transcribe(_ audio: [Float], sampleRate: Int, language: String) async throws -> String

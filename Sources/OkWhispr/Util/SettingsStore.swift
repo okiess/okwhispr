@@ -18,6 +18,7 @@ final class SettingsStore: ObservableObject {
         static let silenceGuardMs = "sw.silenceGuardMs"
         static let showOverlay = "sw.showOverlay"
         static let speechThresholdDb = "sw.speechThresholdDb"
+        static let unloadMinutes = "sw.unloadMinutes"
     }
 
     // Defaults are applied lazily so the store stays usable before first launch.
@@ -70,6 +71,13 @@ final class SettingsStore: ObservableObject {
     var speechThresholdDb: Double {
         get { defaults.object(forKey: Keys.speechThresholdDb) as? Double ?? -40.0 }
         set { defaults.set(newValue, forKey: Keys.speechThresholdDb); objectWillChange.send() }
+    }
+
+    /// Minutes without a dictation after which the model leaves the memory.
+    /// 0 keeps it loaded.
+    var unloadMinutes: Int {
+        get { defaults.object(forKey: Keys.unloadMinutes) as? Int ?? 15 }
+        set { defaults.set(newValue, forKey: Keys.unloadMinutes); objectWillChange.send() }
     }
 
     /// When true, a floating animated pill is shown at the bottom center of the

@@ -42,6 +42,7 @@ final class AppState: ObservableObject {
     private var joiner = TranscriptJoiner()
     private var pressedAt: TimeInterval = 0
     private var transcriber: Transcriber?
+    private var unloadWork: DispatchWorkItem?
     /// What `transcriber` was made for.
     private var activeModel: (engine: TranscriptionEngine, variant: CohereVariant)?
     private var settings = SettingsStore.shared
@@ -214,6 +215,7 @@ final class AppState: ObservableObject {
             do {
                 try await transcriber.ensureLoaded(language: language)
                 modelTracker.finish(load)
+                scheduleModelUnload()
             } catch {
                 AppLogger.error("engine prepare failed: \(error)")
                 modelTracker.fail(load, message: "\(error)")
@@ -231,9 +233,36 @@ final class AppState: ObservableObject {
             overlayNotices.send(L.noticeDownloading)
             return false
         }
-        // Retry after an error. The recording waits for the load.
-        if case .failed = modelStatus { loadModel() }
+        // Also a retry after an error. The recording waits for the load.
+        switch modelStatus {
+        case .unloaded, .failed: loadModel()
+        case .notDownloaded, .loading, .ready: break
+        }
         return true
+    }
+
+    /// Restarts the countdown to release the memory of the model.
+    func scheduleModelUnload() {
+        unloadWork?.cancel()
+        unloadWork = nil
+        guard settings.unloadMinutes > 0 else { return }
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { self?.unloadModel() }
+        }
+        unloadWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Double(settings.unloadMinutes) * 60, execute: work)
+    }
+
+    private func unloadModel() {
+        guard flow.state == .idle else {
+            scheduleModelUnload()
+            return
+        }
+        // The Apple engine has no model of its own to release.
+        guard activeModel?.engine == .cohere, modelStatus == .ready else { return }
+        transcriber?.unload()
+        modelTracker.unload()
+        AppLogger.log("model released from memory after \(settings.unloadMinutes) min without a dictation")
     }
 
     // MARK: - Model cache management
@@ -430,6 +459,7 @@ final class AppState: ObservableObject {
                     insert(text, language: language, autoPaste: autoPaste)
                 }
                 send(.transcriptionFinished(session, error: nil))
+                scheduleModelUnload()
             } catch {
                 AppLogger.error("transcription failed: \(error)")
                 send(.transcriptionFinished(session, error: "\(error)"))

@@ -7,6 +7,9 @@ public enum ModelStatus: Equatable, Sendable {
     /// `progress` (0...1) is only known during a download.
     case loading(progress: Double?)
     case ready
+    /// Released from memory after a pause. The next key press loads it again, so
+    /// for the user it is as good as ready.
+    case unloaded
     case failed(String)
 }
 
@@ -48,6 +51,11 @@ public struct ModelStatusTracker: Sendable {
         lastLoad += 1
         isLoading = false
         status = .notDownloaded
+    }
+
+    /// The model was released from memory. Only a ready model can be.
+    public mutating func unload() {
+        if status == .ready { status = .unloaded }
     }
 
     private mutating func end(_ load: Load, with result: ModelStatus) {
