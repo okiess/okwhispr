@@ -15,13 +15,6 @@ enum TranscriptionEngine: String, CaseIterable, Codable {
         case .apple: return "Apple On-Device"
         }
     }
-
-    var shortName: String {
-        switch self {
-        case .cohere: return "Cohere 2B"
-        case .apple: return "Apple"
-        }
-    }
 }
 
 /// MLX precision variants for the Cohere model.

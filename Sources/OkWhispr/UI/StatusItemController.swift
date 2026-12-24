@@ -53,7 +53,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         let symbol: String
         switch appState.phase {
         case .idle:
-            symbol = appState.modelReady ? "mic" : "arrow.down.circle"
+            symbol = appState.modelStatus == .ready ? "mic" : "arrow.down.circle"
         case .starting, .listening:
             symbol = "mic.fill"
         case .transcribing:
@@ -69,7 +69,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private var tooltip: String {
         switch appState.phase {
         case .idle:
-            return appState.modelReady ? L.tooltipReady : L.tooltipPreparing
+            switch appState.modelStatus {
+            case .ready: return L.tooltipReady
+            case .loading: return L.tooltipPreparing
+            case .notDownloaded, .failed: return L.modelStatus(appState.modelStatus)
+            }
         case .starting:
             return L.statusStarting
         case .listening:
@@ -99,7 +103,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         let toggle = NSMenuItem(title: toggleTitle, action: #selector(toggleRecording),
                                 keyEquivalent: "")
         toggle.target = self
-        toggle.isEnabled = appState.phase != .transcribing && appState.modelReady
+        toggle.isEnabled = appState.phase != .transcribing
         menu.addItem(toggle)
 
         menu.addItem(.separator())
@@ -142,9 +146,9 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         }
         switch appState.phase {
         case .idle:
-            return appState.modelReady
+            return appState.modelStatus == .ready
                 ? L.statusReady(languageCode: settings.language)
-                : L.statusPreparing(percent: appState.modelProgress * 100)
+                : L.modelStatus(appState.modelStatus)
         case .starting:
             return L.statusStarting
         case .listening:

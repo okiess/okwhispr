@@ -1,6 +1,7 @@
 import Foundation
 import AVFoundation
 import Speech
+import OkWhisprCore
 
 /// Apple's on-device speech recognition through the `SpeechAnalyzer` /
 /// `SpeechTranscriber` API (macOS 26+).
@@ -9,51 +10,27 @@ import Speech
 /// The first use of a language may ask macOS to install that language's speech
 /// assets; that download is done by the system, and recognition itself runs
 /// fully on-device. On macOS 15 the engine reports itself unavailable.
-final class AppleOnDeviceTranscriber: Transcriber {
+final class AppleOnDeviceTranscriber: Transcriber, @unchecked Sendable {
 
     let name = "Apple On-Device"
-    private let language: String
-
-    /// Guards `loadTask` and `loadedLanguage`: the background preload and an
-    /// early dictation can call `ensureLoaded` at the same time.
-    private let lock = NSLock()
-    /// The asset preparation in flight (or done) for a language, shared by
-    /// concurrent callers so assets are only requested once.
-    private var loadTask: (language: String, task: Task<Void, Error>)?
-    private var loadedLanguage: String?
+    /// The language whose speech assets are installed.
+    private let assets = SharedLoad<String, Void>()
 
     /// Progress (0...1) of a system speech asset download, if one is needed.
     var onProgress: ((Double) -> Void)?
 
-    init(language: String) {
-        self.language = language
-    }
+    var isLoaded: Bool { assets.value != nil }
 
-    var isLoaded: Bool { lock.withLock { loadedLanguage != nil } }
+    /// The app itself downloads nothing; macOS manages the speech assets.
+    var needsDownload: Bool { false }
 
     func ensureLoaded(language: String) async throws {
         guard #available(macOS 26, *) else {
             throw TranscriberError.unavailable("Apple on-device transcription requires macOS 26 or later.")
         }
         let onProgress = self.onProgress
-        let task: Task<Void, Error> = lock.withLock {
-            if let current = loadTask, current.language == language { return current.task }
-            loadedLanguage = nil
-            let task = Task { try await AppleSpeechEngine.prepare(language: language, onProgress: onProgress) }
-            loadTask = (language, task)
-            return task
-        }
-        do {
-            try await task.value
-            lock.withLock {
-                if loadTask?.task == task { loadedLanguage = language }
-            }
-        } catch {
-            // Drop the failed attempt so the next call retries.
-            lock.withLock {
-                if loadTask?.task == task { loadTask = nil }
-            }
-            throw error
+        try await assets.load(language) {
+            try await AppleSpeechEngine.prepare(language: language, onProgress: onProgress)
         }
     }
 

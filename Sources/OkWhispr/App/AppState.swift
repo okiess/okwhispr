@@ -21,13 +21,12 @@ final class AppState: ObservableObject {
     @Published var phase: Phase = .idle
     @Published var lastTranscript = ""
     @Published var errorMessage: String?
-    @Published var isModelLoading = false
-    @Published var modelProgress = 0.0
     @Published var micGranted = false
     @Published var accessibilityGranted = false
     @Published var inputMonitoringGranted = false
-    @Published var currentEngine = TranscriptionEngine.cohere
-    @Published var modelReady = false
+    /// Read `modelStatus`; this only keeps it consistent.
+    @Published private var modelTracker = ModelStatusTracker()
+    var modelStatus: ModelStatus { modelTracker.status }
 
     /// Short messages for the overlay when a dictation did not work.
     let overlayNotices = PassthroughSubject<String, Never>()
@@ -43,6 +42,8 @@ final class AppState: ObservableObject {
     private var joiner = TranscriptJoiner()
     private var pressedAt: TimeInterval = 0
     private var transcriber: Transcriber?
+    /// What `transcriber` was made for.
+    private var activeModel: (engine: TranscriptionEngine, variant: CohereVariant)?
     private var settings = SettingsStore.shared
 
     /// Watches Input Monitoring and re-creates the hotkey tap the moment the
@@ -76,7 +77,7 @@ final class AppState: ObservableObject {
         observeInputDeviceChanges()
         // Preload the chosen engine in the background so the first dictation
         // does not have to wait for a model download or warm-up.
-        prepareEngine()
+        applySettings()
     }
 
     /// Tells the recorder about a new microphone and re-creates the hotkey tap,
@@ -183,48 +184,58 @@ final class AppState: ObservableObject {
 
     // MARK: - Engine lifecycle
 
-    /// Loads the selected engine (downloads the model on first use).
-    func prepareEngine() {
-        currentEngine = settings.engine
-        let t = TranscriberRegistry.make(
-            engine: settings.engine,
-            variant: settings.variant,
-            language: settings.language)
-        // Wire the first-time download progress into the UI.
-        // Only update the progress while a load is running: a late tick that
-        // arrives after the load finished must not flip the UI back to loading.
-        let progressHandler: (Double) -> Void = { [weak self] p in
-            Task { @MainActor in
-                guard let self, self.isModelLoading else { return }
-                self.modelProgress = p
-            }
+    /// Loads the engine that is chosen in the settings. A change of the language
+    /// alone keeps the loaded model.
+    func applySettings() {
+        if activeModel?.engine != settings.engine || activeModel?.variant != settings.variant {
+            replaceTranscriber()
         }
-        if let cohere = t as? CohereTranscriber {
-            cohere.onProgress = progressHandler
-        } else if let apple = t as? AppleOnDeviceTranscriber {
-            apple.onProgress = progressHandler
+        loadModel()
+    }
+
+    /// Loads the engine again, for example after an error.
+    func reloadEngine() {
+        replaceTranscriber()
+        loadModel()
+    }
+
+    private func replaceTranscriber() {
+        activeModel = (settings.engine, settings.variant)
+        transcriber = TranscriberRegistry.make(engine: settings.engine, variant: settings.variant)
+    }
+
+    /// Loads the model in the background, and downloads it before if necessary.
+    private func loadModel() {
+        guard let transcriber else { return }
+        let load = modelTracker.begin()
+        transcriber.onProgress = { [weak self] progress in
+            MainActor.assumeIsolated { self?.modelTracker.progress(progress, of: load) }
         }
-        transcriber = t
+        let language = settings.language
         Task {
-            isModelLoading = true
-            modelProgress = 0
             do {
-                try await t.ensureLoaded(language: settings.language)
-                modelReady = true
+                try await transcriber.ensureLoaded(language: language)
+                modelTracker.finish(load)
             } catch {
                 AppLogger.error("engine prepare failed: \(error)")
-                errorMessage = L.errModelLoad("\(error)")
-                modelReady = false
+                modelTracker.fail(load, message: "\(error)")
             }
-            isModelLoading = false
-            modelProgress = t.isLoaded ? 1.0 : 0
         }
     }
 
-    /// Switches engine / variant / language and reloads the engine.
-    func applySettings() {
-        settings = SettingsStore.shared
-        prepareEngine()
+    /// Without a model on disk a key press only starts the download. A recording
+    /// would be inserted minutes later, into whatever app is in front by then.
+    private func modelIsUsable() -> Bool {
+        guard let transcriber else { return false }
+        if transcriber.needsDownload {
+            if case .loading = modelStatus {} else { loadModel() }
+            AppLogger.log("no recording: the model is not downloaded yet")
+            overlayNotices.send(L.noticeDownloading)
+            return false
+        }
+        // Retry after an error. The recording waits for the load.
+        if case .failed = modelStatus { loadModel() }
+        return true
     }
 
     // MARK: - Model cache management
@@ -234,37 +245,25 @@ final class AppState: ObservableObject {
         Task { await ModelStorage.shared.refresh() }
     }
 
-    /// Moves the given model directories to the Trash. When the currently loaded
-    /// model is among them, the in-memory reference is dropped so the next
-    /// dictation re-downloads a fresh copy instead of using a deleted file.
+    /// Moves the given model directories to the Trash. If the active model is
+    /// among them it is also removed from memory; the next use downloads it.
     func deleteModels(_ infos: [ModelInfo]) {
         guard !infos.isEmpty else { return }
-        let activeVariant = settings.variant
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let activeWasDeleted = infos.contains { $0.variant == activeVariant }
             do {
                 try await ModelStorage.shared.trash(infos)
             } catch {
                 AppLogger.error("model delete failed: \(error)")
                 self.errorMessage = L.errModelDelete("\(error)")
             }
-            if activeWasDeleted {
-                self.dropLoadedModel()
+            if let activeModel = self.activeModel, activeModel.engine == .cohere,
+               !ModelStorage.isDownloaded(activeModel.variant) {
+                self.replaceTranscriber()
+                self.modelTracker.modelDeleted()
             }
             await ModelStorage.shared.refresh()
         }
-    }
-
-    /// Discards the loaded model and rebuilds a fresh (unloaded) transcriber, so
-    /// the next dictation loads from disk again. Does not re-download on its own.
-    func dropLoadedModel() {
-        transcriber = TranscriberRegistry.make(
-            engine: settings.engine, variant: settings.variant, language: settings.language)
-        modelReady = false
-        isModelLoading = false
-        modelProgress = 0
-        errorMessage = nil
     }
 
     // MARK: - Recording pipeline
@@ -283,6 +282,7 @@ final class AppState: ObservableObject {
             return
         }
         errorMessage = nil
+        guard modelIsUsable() else { return }
         lastTranscript = ""
         pressedAt = AudioClock.now
         send(.press(at: pressedAt))
@@ -422,13 +422,10 @@ final class AppState: ObservableObject {
                     throw TranscriberError.unavailable("No transcription engine is configured.")
                 }
                 // If the background preload has not finished, wait for it here.
-                if !transcriber.isLoaded {
-                    try await transcriber.ensureLoaded(language: language)
-                }
+                try await transcriber.ensureLoaded(language: language)
                 let text = try await transcriber.transcribe(
                     capture.samples, sampleRate: Int(capture.sampleRate.rounded()), language: language)
                 lastTranscript = text
-                modelReady = true
                 if text.isEmpty {
                     AppLogger.log("empty transcript; nothing to inject")
                 } else {
