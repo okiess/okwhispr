@@ -36,6 +36,15 @@ import Testing
         #expect(try await shared.load("a") { 7 } == 7)
     }
 
+    @Test func resetReleasesTheValueAndLoadsAgain() async throws {
+        let shared = SharedLoad<String, Int>()
+        let counter = Counter()
+        _ = try await shared.load("a") { counter.next() }
+        shared.reset()
+        #expect(shared.value == nil)
+        #expect(try await shared.load("a") { counter.next() } == 2)
+    }
+
     @Test func otherKeyReplacesTheValue() async throws {
         let shared = SharedLoad<String, Int>()
         _ = try await shared.load("a") { 1 }

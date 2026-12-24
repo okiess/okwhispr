@@ -24,6 +24,9 @@ final class AppleOnDeviceTranscriber: Transcriber, @unchecked Sendable {
     /// The app itself downloads nothing; macOS manages the speech assets.
     var needsDownload: Bool { false }
 
+    /// The system manages the memory of its speech model.
+    func unload() {}
+
     func ensureLoaded(language: String) async throws {
         guard #available(macOS 26, *) else {
             throw TranscriberError.unavailable("Apple on-device transcription requires macOS 26 or later.")

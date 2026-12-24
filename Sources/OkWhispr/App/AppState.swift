@@ -42,6 +42,7 @@ final class AppState: ObservableObject {
     private var joiner = TranscriptJoiner()
     private var pressedAt: TimeInterval = 0
     private var transcriber: Transcriber?
+    private var unloadWork: DispatchWorkItem?
     /// What `transcriber` was made for.
     private var activeModel: (engine: TranscriptionEngine, variant: CohereVariant)?
     private var settings = SettingsStore.shared
@@ -73,7 +74,7 @@ final class AppState: ObservableObject {
     init() {
         refreshPermissions()
         lastInputMonitoring = Permissions.inputMonitoringGranted
-        startPermissionWatcher()
+        pollPermissions()
         observeInputDeviceChanges()
         // Preload the chosen engine in the background so the first dictation
         // does not have to wait for a model download or warm-up.
@@ -111,20 +112,18 @@ final class AppState: ObservableObject {
     // MARK: - Permissions
 
     func refreshPermissions() {
-        micGranted = Permissions.microphoneStatus() == .authorized
-        accessibilityGranted = Permissions.accessibilityGranted
-        inputMonitoringGranted = Permissions.inputMonitoringGranted
+        // Assigning a published value redraws the UI even if it stays the same.
+        func update(_ keyPath: ReferenceWritableKeyPath<AppState, Bool>, to value: Bool) {
+            if self[keyPath: keyPath] != value { self[keyPath: keyPath] = value }
+        }
+        update(\.micGranted, to: Permissions.microphoneStatus() == .authorized)
+        update(\.accessibilityGranted, to: Permissions.accessibilityGranted)
+        update(\.inputMonitoringGranted, to: Permissions.inputMonitoringGranted)
     }
 
     func requestInputMonitoring() {
         Permissions.requestInputMonitoring()
-        // Poll briefly so the menu reflects the change without a rebuild.
-        for _ in 0..<40 {
-            Task {
-                try? await Task.sleep(nanoseconds: 500_000_000)
-                refreshPermissions()
-            }
-        }
+        pollPermissions()
     }
 
     /// Self-heal after a signing change: clear the app's own TCC entries, then
@@ -140,27 +139,33 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// Polls Input Monitoring every second. When it flips to granted while we
-    /// are running, the hotkey tap is re-created: it was created before the
-    /// grant and never starts receiving events on its own, so the permission
-    /// would otherwise only take effect after a relaunch.
-    private func startPermissionWatcher() {
-        permissionWatcher = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.pollPermissions() }
-        }
-    }
-
+    /// Checks the permissions every second while one is missing, so the UI and the
+    /// hotkey follow a change in System Settings at once. Later it only watches
+    /// for a permission that is withdrawn.
+    ///
+    /// The hotkey tap is re-created when Input Monitoring is granted: a tap that
+    /// was created before never starts receiving events on its own.
     private func pollPermissions() {
-        let granted = Permissions.inputMonitoringGranted
-        if granted && !lastInputMonitoring {
+        refreshPermissions()
+        if inputMonitoringGranted && !lastInputMonitoring {
             AppLogger.log("Input Monitoring granted; re-creating hotkey tap")
             GlobalHotkey.shared.reactivate()
         }
-        lastInputMonitoring = granted
-        if granted != inputMonitoringGranted {
-            inputMonitoringGranted = granted
+        lastInputMonitoring = inputMonitoringGranted
+
+        let allGranted = micGranted && accessibilityGranted && inputMonitoringGranted
+        let interval = allGranted ? Self.relaxedPermissionInterval : Self.activePermissionInterval
+        permissionWatcher?.invalidate()
+        let timer = Timer(timeInterval: interval, repeats: false) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.pollPermissions() }
         }
+        timer.tolerance = interval / 10
+        RunLoop.main.add(timer, forMode: .common)
+        permissionWatcher = timer
     }
+
+    private static let activePermissionInterval: TimeInterval = 1
+    private static let relaxedPermissionInterval: TimeInterval = 10
 
     func requestMicPermission() {
         Task {
@@ -173,13 +178,7 @@ final class AppState: ObservableObject {
 
     func openAccessibility() {
         Permissions.openAccessibilitySettings()
-        // Poll briefly so the menu bar reflects the change without a rebuild.
-        for _ in 0..<40 {
-            Task {
-                try? await Task.sleep(nanoseconds: 500_000_000)
-                refreshPermissions()
-            }
-        }
+        pollPermissions()
     }
 
     // MARK: - Engine lifecycle
@@ -216,6 +215,7 @@ final class AppState: ObservableObject {
             do {
                 try await transcriber.ensureLoaded(language: language)
                 modelTracker.finish(load)
+                scheduleModelUnload()
             } catch {
                 AppLogger.error("engine prepare failed: \(error)")
                 modelTracker.fail(load, message: "\(error)")
@@ -233,9 +233,36 @@ final class AppState: ObservableObject {
             overlayNotices.send(L.noticeDownloading)
             return false
         }
-        // Retry after an error. The recording waits for the load.
-        if case .failed = modelStatus { loadModel() }
+        // Also a retry after an error. The recording waits for the load.
+        switch modelStatus {
+        case .unloaded, .failed: loadModel()
+        case .notDownloaded, .loading, .ready: break
+        }
         return true
+    }
+
+    /// Restarts the countdown to release the memory of the model.
+    func scheduleModelUnload() {
+        unloadWork?.cancel()
+        unloadWork = nil
+        guard settings.unloadMinutes > 0 else { return }
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { self?.unloadModel() }
+        }
+        unloadWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Double(settings.unloadMinutes) * 60, execute: work)
+    }
+
+    private func unloadModel() {
+        guard flow.state == .idle else {
+            scheduleModelUnload()
+            return
+        }
+        // The Apple engine has no model of its own to release.
+        guard activeModel?.engine == .cohere, modelStatus == .ready else { return }
+        transcriber?.unload()
+        modelTracker.unload()
+        AppLogger.log("model released from memory after \(settings.unloadMinutes) min without a dictation")
     }
 
     // MARK: - Model cache management
@@ -423,8 +450,9 @@ final class AppState: ObservableObject {
                 }
                 // If the background preload has not finished, wait for it here.
                 try await transcriber.ensureLoaded(language: language)
-                let text = try await transcriber.transcribe(
+                let transcript = try await transcriber.transcribe(
                     capture.samples, sampleRate: Int(capture.sampleRate.rounded()), language: language)
+                let text = Vocabulary(entries: settings.vocabulary).apply(to: transcript)
                 lastTranscript = text
                 if text.isEmpty {
                     AppLogger.log("empty transcript; nothing to inject")
@@ -432,6 +460,7 @@ final class AppState: ObservableObject {
                     insert(text, language: language, autoPaste: autoPaste)
                 }
                 send(.transcriptionFinished(session, error: nil))
+                scheduleModelUnload()
             } catch {
                 AppLogger.error("transcription failed: \(error)")
                 send(.transcriptionFinished(session, error: "\(error)"))

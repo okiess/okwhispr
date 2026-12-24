@@ -51,6 +51,18 @@ import Testing
         #expect(tracker.status == .notDownloaded)
     }
 
+    @Test func onlyAReadyModelCanBeUnloaded() {
+        var tracker = ModelStatusTracker()
+        let load = tracker.begin()
+        tracker.unload()
+        #expect(tracker.status == .loading(progress: nil))
+        tracker.finish(load)
+        tracker.unload()
+        #expect(tracker.status == .unloaded)
+        tracker.finish(tracker.begin())
+        #expect(tracker.status == .ready)
+    }
+
     @Test func progressIsClamped() {
         var tracker = ModelStatusTracker()
         let load = tracker.begin()

@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import OkWhisprCore
 
 /// Persistent user settings, backed by UserDefaults.
 /// A single shared instance is read and written by the app and the Settings UI.
@@ -13,16 +14,26 @@ final class SettingsStore: ObservableObject {
         static let engine = "sw.engine"
         static let variant = "sw.cohereVariant"
         static let hotkey = "sw.hotkey"
-        static let launchAtLogin = "sw.launchAtLogin"
         static let pasteAfter = "sw.pasteAfter"
         static let silenceGuardMs = "sw.silenceGuardMs"
         static let showOverlay = "sw.showOverlay"
         static let speechThresholdDb = "sw.speechThresholdDb"
+        static let unloadMinutes = "sw.unloadMinutes"
+        static let vocabulary = "sw.vocabulary"
     }
+
+    /// Languages of the Cohere model, in the order of the Settings menu.
+    static let languages = ["de", "en", "fr", "es", "it", "pt", "nl", "pl", "el", "vi", "zh", "ar", "ja", "ko"]
+
+    /// The first language of the user that can be dictated, otherwise English.
+    private static let systemLanguage: String = {
+        let codes = Locale.preferredLanguages.compactMap { Locale(identifier: $0).language.languageCode?.identifier }
+        return codes.first(where: languages.contains) ?? "en"
+    }()
 
     // Defaults are applied lazily so the store stays usable before first launch.
     var language: String {
-        get { defaults.string(forKey: Keys.language) ?? "de" }
+        get { defaults.string(forKey: Keys.language) ?? Self.systemLanguage }
         set { defaults.set(newValue, forKey: Keys.language); objectWillChange.send() }
     }
 
@@ -41,10 +52,11 @@ final class SettingsStore: ObservableObject {
         set { defaults.set(newValue.rawValue, forKey: Keys.hotkey); objectWillChange.send() }
     }
 
+    /// Read from the system, because the user can also change it in System
+    /// Settings.
     var launchAtLogin: Bool {
-        get { defaults.bool(forKey: Keys.launchAtLogin) }
+        get { LoginItem.isEnabled }
         set {
-            defaults.set(newValue, forKey: Keys.launchAtLogin)
             LoginItem.setEnabled(newValue)
             objectWillChange.send()
         }
@@ -70,6 +82,26 @@ final class SettingsStore: ObservableObject {
     var speechThresholdDb: Double {
         get { defaults.object(forKey: Keys.speechThresholdDb) as? Double ?? -40.0 }
         set { defaults.set(newValue, forKey: Keys.speechThresholdDb); objectWillChange.send() }
+    }
+
+    /// Replacements that are applied to every transcript.
+    var vocabulary: [Vocabulary.Entry] {
+        get {
+            defaults.data(forKey: Keys.vocabulary)
+                .flatMap { try? JSONDecoder().decode([Vocabulary.Entry].self, from: $0) }
+                ?? Vocabulary.defaultEntries
+        }
+        set {
+            defaults.set(try? JSONEncoder().encode(newValue), forKey: Keys.vocabulary)
+            objectWillChange.send()
+        }
+    }
+
+    /// Minutes without a dictation after which the model leaves the memory.
+    /// 0 keeps it loaded.
+    var unloadMinutes: Int {
+        get { defaults.object(forKey: Keys.unloadMinutes) as? Int ?? 15 }
+        set { defaults.set(newValue, forKey: Keys.unloadMinutes); objectWillChange.send() }
     }
 
     /// When true, a floating animated pill is shown at the bottom center of the

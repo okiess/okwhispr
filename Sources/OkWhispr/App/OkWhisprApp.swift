@@ -1,6 +1,5 @@
 import SwiftUI
 import AppKit
-import Carbon.HIToolbox
 
 struct OkWhisprApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
@@ -25,7 +24,7 @@ struct OkWhisprApp: App {
     }
 }
 
-/// Bridges launch timing to the Carbon event dispatcher and wires the hotkey,
+/// Wires the hotkey,
 /// the menu-bar status item, and the "stay resident" behaviour.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -84,7 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         GlobalHotkey.shared.register(option: SettingsStore.shared.hotkey)
 
-        AppLogger.log("OkWhispr launched. engine=\(SettingsStore.shared.engine.displayName)")
+        AppLogger.log("OkWhispr launched. engine=\(SettingsStore.shared.engine.rawValue)")
     }
 
     // Don't quit when the Settings window is closed.

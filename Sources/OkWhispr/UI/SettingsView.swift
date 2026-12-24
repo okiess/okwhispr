@@ -11,29 +11,14 @@ struct SettingsView: View {
     @State private var pendingDelete: [ModelInfo]? = nil
     @State private var pendingDeleteAll = false
 
-    private static let languages: [String] = [
-        "de",
-        "en",
-        "fr",
-        "es",
-        "it",
-        "pt",
-        "nl",
-        "pl",
-        "el",
-        "vi",
-        "zh",
-        "ar",
-        "ja",
-        "ko",
-    ]
-
     var body: some View {
         TabView {
             generalTab
                 .tabItem { Label(L.tabGeneral, systemImage: "gearshape") }
             modelTab
                 .tabItem { Label(L.tabModel, systemImage: "cpu") }
+            VocabularyView()
+                .tabItem { Label(L.tabVocabulary, systemImage: "character.book.closed") }
             permissionsTab
                 .tabItem { Label(L.tabPermissions, systemImage: "lock.shield") }
         }
@@ -43,6 +28,9 @@ struct SettingsView: View {
         }
         .onChange(of: settings.variant) { _, _ in
             appState.applySettings()
+        }
+        .onChange(of: settings.unloadMinutes) { _, _ in
+            appState.scheduleModelUnload()
         }
         .onChange(of: settings.hotkey) { _, newValue in
             // The release of the old key would no longer match the new tap, so
@@ -60,7 +48,7 @@ struct SettingsView: View {
     private var generalTab: some View {
         Form {
             Picker(L.settingsLanguage, selection: $settings.language) {
-                ForEach(Self.languages, id: \.self) { code in
+                ForEach(SettingsStore.languages, id: \.self) { code in
                     Text(L.languageName(code)).tag(code)
                 }
             }
@@ -96,7 +84,6 @@ struct SettingsView: View {
             }
             .help(L.settingsSpeechThresholdHelp)
 
-            Divider()
             Text(L.settingsShortcut).font(.headline)
             Picker(L.settingsHotkeyPicker, selection: $settings.hotkey) {
                 ForEach(HotkeyOption.allCases, id: \.self) { option in
@@ -135,9 +122,15 @@ struct SettingsView: View {
                     }
                 }
                 .help(L.settingsPrecisionHelp)
+
+                Picker(L.settingsUnload, selection: $settings.unloadMinutes) {
+                    Text(L.settingsUnloadAfter(minutes: 15)).tag(15)
+                    Text(L.settingsUnloadAfter(minutes: 60)).tag(60)
+                    Text(L.settingsUnloadNever).tag(0)
+                }
+                .help(L.settingsUnloadHelp)
             }
 
-            Divider()
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(L.settingsModelStatus).font(.headline)
@@ -149,10 +142,8 @@ struct SettingsView: View {
                 }
             }
 
-            Divider()
             storageLocationSection
 
-            Divider()
             downloadedModelsSection
         }
         .formStyle(.grouped)
@@ -267,7 +258,6 @@ struct SettingsView: View {
             )
 
             if !allPermissionsGranted {
-                Divider()
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(L.permStillNotWorking).font(.headline)

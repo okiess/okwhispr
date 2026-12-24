@@ -8,13 +8,6 @@ enum TranscriptionEngine: String, CaseIterable, Codable {
     case cohere
     /// Apple's on-device speech recognition. Fast, zero download, always present.
     case apple
-
-    var displayName: String {
-        switch self {
-        case .cohere: return "Cohere Transcribe 2B (MLX, local)"
-        case .apple: return "Apple On-Device"
-        }
-    }
 }
 
 /// MLX precision variants for the Cohere model.
@@ -22,14 +15,6 @@ enum CohereVariant: String, CaseIterable, Codable {
     case fp16
     case int5
     case int8
-
-    var displayName: String {
-        switch self {
-        case .fp16: return "FP16 (largest, ~3.8 GB)"
-        case .int5: return "INT5 (default, ~1.6 GB, recommended)"
-        case .int8: return "INT8 (~2.2 GB, highest quality)"
-        }
-    }
 }
 
 /// The global hold-to-talk key. Each option is a lone modifier key, observed
@@ -37,13 +22,6 @@ enum CohereVariant: String, CaseIterable, Codable {
 enum HotkeyOption: String, CaseIterable, Codable {
     case rightCommand
     case fn
-
-    var displayName: String {
-        switch self {
-        case .rightCommand: return "Hold right ⌘ (Command)"
-        case .fn: return "Hold fn (Globe)"
-        }
-    }
 
     /// The modifier's virtual keycode (kVK_RightCommand = 54, kVK_Function = 63).
     var keyCode: UInt32 {
