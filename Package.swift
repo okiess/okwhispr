@@ -7,7 +7,8 @@ let package = Package(
     platforms: [.macOS(.v15)],
     dependencies: [
         // On-device speech recognition engine: Cohere Transcribe 2B via MLX.
-        .package(url: "https://github.com/soniqo/speech-swift", branch: "main"),
+        // Pinned to a tested revision: the branch can change at any time.
+        .package(url: "https://github.com/soniqo/speech-swift", revision: "468db5f29e1304a140e3b8d9bb9ec8f2162c13bc"),
         // Already used by speech-swift. Needed to release the memory of a model.
         .package(url: "https://github.com/ml-explore/mlx-swift", from: "0.31.0"),
     ],

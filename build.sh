@@ -41,12 +41,12 @@ fi
 build_log=$(mktemp)
 build_ok=1
 swift build -c "$config" --package-path "$here" --scratch-path "$scratch" >"$build_log" 2>&1 || build_ok=0
-grep -E "error:|warning:|Build complete" "$build_log" | grep -v "^\[" || true
-rm -f "$build_log"
+grep -E "error:|warning:|Build complete" "$build_log" | grep -v "^\[" | grep -v "/checkouts/" || true
 [[ "$build_ok" == 1 ]] || {
-	echo "build failed"
+	echo "build failed, full log: $build_log"
 	exit 1
 }
+rm -f "$build_log"
 bin="$scratch/$config/$name"
 [[ -x "$bin" ]] || {
 	echo "build failed: binary not found"
@@ -77,9 +77,12 @@ build_number=$((build_number + 1))
 echo "$build_number" >"$build_number_file"
 echo "build number: $build_number"
 
-app="$HOME/Applications/$name.app"
-mkdir -p "$HOME/Applications"
-rm -rf "$app"
+# The bundle is assembled and signed in a staging folder. The installed app is only
+# replaced when that worked.
+installed_app="$HOME/Applications/$name.app"
+staging="$scratch/staging"
+app="$staging/$name.app"
+rm -rf "$staging"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin" "$app/Contents/MacOS/$name"
 sed -e "s/__BUILD__/$build_number/" "$here/Info.plist.in" >"$app/Contents/Info.plist"
@@ -102,20 +105,28 @@ if [[ -n "$METALLIB" && -f "$METALLIB" ]]; then
 	cp "$METALLIB" "$app/Contents/Resources/mlx.metallib"
 	echo "bundled MLX metallib from $METALLIB"
 else
-	echo "warning: MLX metallib not found; the app may fail to load the GPU model"
+	echo "build failed: MLX metallib not found, the app could not run the speech model"
+	exit 1
 fi
 xattr -cr "$app"
 if [[ "$identity" == "-" ]]; then
 	echo "signing ad hoc (no certificate found)"
-	codesign --force --deep --sign - "$app" 2>&1 | grep -v "replacing existing signature" || true
+	codesign --force --deep --sign - "$app"
 else
 	# A real signature (Developer ID / Apple Development) uses the hardened
 	# runtime plus the app's entitlements. See OkWhispr.entitlements.
 	echo "signing with: $identity"
 	codesign --force --deep --options runtime \
 		--entitlements "$here/OkWhispr.entitlements" \
-		--sign "$identity" "$app" 2>&1 | grep -v "replacing existing signature" || true
+		--sign "$identity" "$app"
 fi
+codesign --verify --deep --strict "$app"
+
+mkdir -p "$HOME/Applications"
+rm -rf "$installed_app"
+ditto "$app" "$installed_app"
+rm -rf "$staging"
+app="$installed_app"
 echo "installed $app (signed: $identity)"
 
 # Optional notarization (NOTARIZE=1). Requires a Developer ID certificate and
