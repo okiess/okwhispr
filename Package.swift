@@ -14,9 +14,24 @@ let package = Package(
             name: "OkWhispr",
             dependencies: [
                 .product(name: "CohereTranscribeASR", package: "speech-swift"),
+                "OkWhisprCore",
             ],
             // Keep lenient Swift 5 concurrency semantics so the AppKit / Carbon /
             // AVAudio code compiles without heavy strict-concurrency churn.
+            swiftSettings: [
+                .swiftLanguageMode(.v5),
+            ],
+        ),
+        // Pure logic (no AppKit, audio hardware, or MLX), so it is unit-testable.
+        .target(
+            name: "OkWhisprCore",
+            swiftSettings: [
+                .swiftLanguageMode(.v5),
+            ],
+        ),
+        .testTarget(
+            name: "OkWhisprCoreTests",
+            dependencies: ["OkWhisprCore"],
             swiftSettings: [
                 .swiftLanguageMode(.v5),
             ],

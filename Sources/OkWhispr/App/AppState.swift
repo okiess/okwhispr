@@ -1,15 +1,19 @@
 import Foundation
 import AVFoundation
 import AppKit
+import Combine
+import OkWhisprCore
 
 /// The app's orchestration layer. Owns the recorder, the current transcriber,
 /// the hotkey, and the permission state. Everything is main-actor because the
-/// Carbon hotkey callbacks arrive on the main run loop.
+/// hotkey callbacks arrive on the main run loop.
 @MainActor
 final class AppState: ObservableObject {
 
     enum Phase {
         case idle
+        /// The key is held, but the microphone does not deliver audio yet.
+        case starting
         case listening
         case transcribing
     }
@@ -25,7 +29,19 @@ final class AppState: ObservableObject {
     @Published var currentEngine = TranscriptionEngine.cohere
     @Published var modelReady = false
 
-    private let recorder = AudioRecorder()
+    /// Short messages for the overlay when a dictation did not work.
+    let overlayNotices = PassthroughSubject<String, Never>()
+
+    /// Decides what happens next; `perform` carries it out.
+    private var flow = DictationFlow()
+    /// Replaced when it gets stuck in a system call.
+    private lazy var recorder = makeRecorder()
+    private var deviceMonitor: AudioDeviceMonitor?
+    /// The finished recording that waits for its transcription.
+    private var pendingCapture: AudioRecorder.Capture?
+    /// Puts a space between dictations that directly follow each other.
+    private var joiner = TranscriptJoiner()
+    private var pressedAt: TimeInterval = 0
     private var transcriber: Transcriber?
     private var settings = SettingsStore.shared
 
@@ -46,9 +62,6 @@ final class AppState: ObservableObject {
     /// availability". The later attempts catch a slow-settling connection.
     private static let hotkeyRecoveryDelays: [Double] = [0.5, 1.5, 3.0]
 
-    /// Guards against a key-up that arrives before a key-down finished starting.
-    private var captureInProgress = false
-
     /// Feeds the overlay's level meter from the audio thread.
     private static let levelHandler: @Sendable (Float) -> Void = { rms in
         DispatchQueue.main.async {
@@ -66,18 +79,17 @@ final class AppState: ObservableObject {
         prepareEngine()
     }
 
-    /// Re-creates the global hotkey tap after an input device change, a few times
-    /// over ~3s to survive the Bluetooth stack's "delayed device availability".
+    /// Tells the recorder about a new microphone and re-creates the hotkey tap,
+    /// which can become a "dead tap" after a Bluetooth reconnect.
     private func observeInputDeviceChanges() {
-        NotificationCenter.default.addObserver(
-            forName: .okwhisprInputDeviceChanged,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
+        let monitor = AudioDeviceMonitor { [weak self] snapshot in
             Task { @MainActor [weak self] in
+                self?.recorder.inputDeviceChanged(defaultInputUID: snapshot.defaultInputUID)
                 self?.scheduleHotkeyRecovery()
             }
         }
+        monitor.start()
+        deviceMonitor = monitor
     }
 
     /// Debounced: each call supersedes the in-flight recovery sequence, then
@@ -152,11 +164,9 @@ final class AppState: ObservableObject {
     func requestMicPermission() {
         Task {
             let granted = await Permissions.requestMicrophone()
-            micGranted = granted
             refreshPermissions()
-            if !granted {
-                errorMessage = L.errMicNotGranted
-            }
+            errorMessage = granted ? nil : L.errMicNotGranted
+            if !granted { overlayNotices.send(L.errMicRequired) }
         }
     }
 
@@ -259,89 +269,38 @@ final class AppState: ObservableObject {
 
     // MARK: - Recording pipeline
 
-    /// Called on hotkey key-down. Starts capture immediately (no model wait) so
-    /// the beginning of the speech is not missed.
+    /// Called on hotkey key-down. Returns at once; the recorder works on its own
+    /// queue.
     func beginRecording() {
-        guard phase == .idle else { return }
+        guard flow.state == .idle else {
+            AppLogger.log("key press ignored: still busy with the previous dictation")
+            return
+        }
         refreshPermissions()
-
         guard micGranted else {
-            requestMicPermission()
             errorMessage = L.errMicRequired
+            requestMicPermission()
             return
         }
-
-        // Only meter the level when the overlay shows it. Set while the
-        // recorder is stopped, so the audio thread never sees it change.
-        recorder.onLevel = settings.showOverlay ? Self.levelHandler : nil
-        do {
-            try recorder.start()
-        } catch {
-            AppLogger.error("recorder start failed: \(error)")
-            errorMessage = L.errRecordStart("\(error)")
-            return
-        }
-        captureInProgress = true
-        phase = .listening
-        lastTranscript = ""
         errorMessage = nil
+        lastTranscript = ""
+        pressedAt = AudioClock.now
+        send(.press(at: pressedAt))
     }
 
     /// Called on hotkey key-up. Stops capture, transcribes, and injects text.
     func endRecording() {
-        guard captureInProgress else { return }
-        captureInProgress = false
-        let capture = recorder.stop()
+        send(.release(at: AudioClock.now))
+    }
 
-        // Discard accidental taps shorter than the silence guard.
-        if capture.durationSeconds * 1000 < Double(settings.silenceGuardMs) {
-            phase = .idle
-            AppLogger.log("discarded short capture (\(Int(capture.durationSeconds * 1000)) ms)")
-            return
-        }
+    /// Stops an in-progress capture without transcribing.
+    func cancelRecording() {
+        send(.cancel)
+    }
 
-        // Discard captures whose peak level stayed below the speech threshold,
-        // so an idle hotkey press does not feed silence to the ASR model (which
-        // would hallucinate text). The gate uses the whole clip's peak, so a
-        // quiet first word is kept as long as any part has speech energy.
-        let thresholdDb = settings.speechThresholdDb
-        let peakDb = 20.0 * log10(max(Double(capture.peakRms), 1e-10))
-        if peakDb < thresholdDb {
-            phase = .idle
-            AppLogger.log("discarded silent capture (peak \(String(format: "%.1f", peakDb)) dBFS < \(String(format: "%.1f", thresholdDb)) dBFS)")
-            return
-        }
-
-        phase = .transcribing
-        let language = settings.language
-        let autoPaste = settings.pasteAfter
-        let transcriber = self.transcriber
-
-        Task {
-            do {
-                // If the background preload has not finished, wait for it here.
-                if let transcriber, !transcriber.isLoaded {
-                    try await transcriber.ensureLoaded(language: language)
-                }
-                guard let transcriber else {
-                    throw TranscriberError.unavailable("No transcription engine is configured.")
-                }
-                let text = try await transcriber.transcribe(
-                    capture.samples, sampleRate: Int(capture.sampleRate.rounded()), language: language)
-                self.lastTranscript = text
-                self.modelReady = true
-                if text.isEmpty {
-                    AppLogger.log("empty transcript; nothing to inject")
-                } else {
-                    TextInjector.inject(text, autoPaste: autoPaste)
-                }
-                self.phase = .idle
-            } catch {
-                AppLogger.error("transcription failed: \(error)")
-                self.errorMessage = L.errTranscription("\(error)")
-                self.phase = .idle
-            }
-        }
+    /// The user pressed a key other than the hotkey.
+    func userTyped() {
+        joiner.userTyped()
     }
 
     /// Manual record toggle (used by the menu bar button) for users who prefer
@@ -350,18 +309,148 @@ final class AppState: ObservableObject {
         switch phase {
         case .idle:
             beginRecording()
-        case .listening:
+        case .starting, .listening:
             endRecording()
         case .transcribing:
             break
         }
     }
 
-    /// Stops an in-progress capture without transcribing (e.g. a cancel action).
-    func cancelRecording() {
-        guard captureInProgress else { return }
-        captureInProgress = false
-        recorder.stop()
-        phase = .idle
+    /// Recorder events arrive on a background queue.
+    private func makeRecorder() -> AudioRecorder {
+        AudioRecorder { [weak self] event in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self?.handleRecorderEvent(event) }
+            }
+        }
+    }
+
+    private func handleRecorderEvent(_ event: AudioRecorder.Event) {
+        switch event {
+        case .live(let session):
+            send(.recorderLive(session))
+        case .failed(let session, let message):
+            send(.recorderFailed(session, message))
+        case .interrupted(let session):
+            send(.recorderInterrupted(session, at: AudioClock.now))
+        case .finished(let session, let capture):
+            guard flow.state == .finishing(session) else { return }
+            pendingCapture = capture
+            send(.captureFinished(
+                session, capturedSeconds: capture.durationSeconds, peakRms: capture.peakRms,
+                gate: CaptureGate(
+                    minimumHoldSeconds: Double(settings.silenceGuardMs) / 1000,
+                    speechThresholdDb: settings.speechThresholdDb)))
+        }
+    }
+
+    private func send(_ event: DictationFlow.Event) {
+        let effects = flow.handle(event)
+        updatePhase()
+        effects.forEach(perform)
+    }
+
+    private func updatePhase() {
+        let newPhase: Phase
+        switch flow.state {
+        case .idle: newPhase = .idle
+        case .starting: newPhase = .starting
+        case .listening: newPhase = .listening
+        case .finishing, .transcribing: newPhase = .transcribing
+        }
+        if phase != newPhase { phase = newPhase }
+    }
+
+    private func perform(_ effect: DictationFlow.Effect) {
+        switch effect {
+        case .startRecorder(let session):
+            // Only meter the level when the overlay shows it.
+            recorder.start(session: session, onLevel: settings.showOverlay ? Self.levelHandler : nil)
+            send(.startDeadline(session), after: DictationFlow.startTimeout)
+            DispatchQueue.main.asyncAfter(deadline: .now() + DictationFlow.maximumDuration) { [weak self] in
+                self?.send(.maximumDurationReached(session, at: AudioClock.now))
+            }
+
+        case .finishRecorder(let session):
+            recorder.finish(session: session)
+            send(.finishDeadline(session), after: DictationFlow.finishTimeout)
+
+        case .cancelRecorder(let session):
+            recorder.cancel(session: session)
+
+        case .abandonRecorder:
+            AppLogger.error("the microphone does not respond; replacing the recorder")
+            recorder.abandon()
+            recorder = makeRecorder()
+
+        case .transcribe(let session):
+            transcribe(session: session)
+
+        case .discard(let verdict, let metrics):
+            pendingCapture = nil
+            AppLogger.log(String(
+                format: "discarded capture: %@ (held %.2f s, captured %.2f s, peak %.1f dBFS)",
+                "\(verdict)", metrics.heldSeconds, metrics.capturedSeconds, metrics.peakDb))
+
+        case .notify(let notice):
+            show(notice)
+        }
+    }
+
+    private func send(_ event: DictationFlow.Event, after seconds: Double) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+            self?.send(event)
+        }
+    }
+
+    private func show(_ notice: DictationNotice) {
+        AppLogger.log("notice: \(notice)")
+        errorMessage = L.notice(notice)
+        overlayNotices.send(L.shortNotice(notice))
+    }
+
+    private func transcribe(session: DictationFlow.Session) {
+        guard let capture = pendingCapture else { return }
+        pendingCapture = nil
+        let language = settings.language
+        let autoPaste = settings.pasteAfter
+        let transcriber = self.transcriber
+
+        Task {
+            do {
+                guard let transcriber else {
+                    throw TranscriberError.unavailable("No transcription engine is configured.")
+                }
+                // If the background preload has not finished, wait for it here.
+                if !transcriber.isLoaded {
+                    try await transcriber.ensureLoaded(language: language)
+                }
+                let text = try await transcriber.transcribe(
+                    capture.samples, sampleRate: Int(capture.sampleRate.rounded()), language: language)
+                lastTranscript = text
+                modelReady = true
+                if text.isEmpty {
+                    AppLogger.log("empty transcript; nothing to inject")
+                } else {
+                    insert(text, language: language, autoPaste: autoPaste)
+                }
+                send(.transcriptionFinished(session, error: nil))
+            } catch {
+                AppLogger.error("transcription failed: \(error)")
+                send(.transcriptionFinished(session, error: "\(error)"))
+            }
+        }
+    }
+
+    private func insert(_ text: String, language: String, autoPaste: Bool) {
+        // Without auto-paste the user decides where the text goes.
+        guard autoPaste, Permissions.accessibilityGranted else {
+            TextInjector.inject(text, autoPaste: autoPaste)
+            return
+        }
+        let app = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        TextInjector.inject(
+            joiner.textToInsert(text, app: app, language: language, pressedAt: pressedAt), autoPaste: true)
+        joiner.didInsert(into: app, at: AudioClock.now)
     }
 }

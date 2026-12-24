@@ -1,4 +1,5 @@
 import Foundation
+import OkWhisprCore
 
 /// In-code localisation layer for OkWhispr's user-facing UI.
 ///
@@ -101,6 +102,9 @@ enum L {
         let value = Int(percent.rounded())
         return de("Modell wird geladen… \(value) %",
                   en: "Preparing model… \(value) %")
+    }
+    static var statusStarting: String {
+        de("Mikrofon startet…", en: "Starting microphone…")
     }
     static var statusListening: String {
         de("Höre zu…", en: "Listening…")
@@ -378,13 +382,53 @@ enum L {
     static var errMicRequired: String {
         de("Mikrofonzugriff ist erforderlich.", en: "Microphone access is required.")
     }
-    static func errRecordStart(_ error: String) -> String {
-        de("Aufnahme konnte nicht gestartet werden: \(error)",
-           en: "Could not start recording: \(error)")
+
+    /// A few words for the overlay, which is only visible for about 2 s.
+    static func shortNotice(_ notice: DictationNotice) -> String {
+        switch notice {
+        case .noAudio:
+            return de("Kein Ton vom Mikrofon", en: "No audio from the microphone")
+        case .noSignal:
+            return de("Mikrofon ist stumm", en: "Microphone is silent")
+        case .tooQuiet:
+            return de("Keine Sprache erkannt", en: "No speech detected")
+        case .microphoneTimeout:
+            return de("Mikrofon reagiert nicht", en: "Microphone does not respond")
+        case .interrupted:
+            return de("Mikrofon getrennt, Text evtl. unvollständig",
+                      en: "Microphone lost, text may be incomplete")
+        case .startFailed:
+            return de("Aufnahme fehlgeschlagen", en: "Recording failed")
+        case .transcriptionFailed:
+            return de("Transkription fehlgeschlagen", en: "Transcription failed")
+        }
     }
-    static func errTranscription(_ error: String) -> String {
-        de("Transkription fehlgeschlagen: \(error)",
-           en: "Transcription failed: \(error)")
+
+    /// Full text for a dictation that did not work, shown in the menu.
+    static func notice(_ notice: DictationNotice) -> String {
+        switch notice {
+        case .noAudio:
+            return de("Das Mikrofon hat keinen Ton geliefert. Bitte noch einmal versuchen.",
+                      en: "The microphone delivered no audio. Please try again.")
+        case .noSignal:
+            return de("Das Mikrofon ist stumm. Prüfe das Eingabegerät.",
+                      en: "The microphone is silent. Check the input device.")
+        case .tooQuiet:
+            return de("Keine Sprache erkannt. Bei leiser Stimme die Sprechschwelle senken.",
+                      en: "No speech detected. Lower the speech threshold if you speak quietly.")
+        case .microphoneTimeout:
+            return de("Das Mikrofon reagiert nicht. Bitte noch einmal versuchen.",
+                      en: "The microphone does not respond. Please try again.")
+        case .interrupted:
+            return de("Das Mikrofon wurde getrennt. Der Text kann unvollständig sein.",
+                      en: "The microphone was disconnected. The text may be incomplete.")
+        case .startFailed(let error):
+            return de("Aufnahme fehlgeschlagen: \(error)",
+                      en: "Recording failed: \(error)")
+        case .transcriptionFailed(let error):
+            return de("Transkription fehlgeschlagen: \(error)",
+                      en: "Transcription failed: \(error)")
+        }
     }
 
     // MARK: - Language picker

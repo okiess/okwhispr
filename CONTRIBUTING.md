@@ -36,7 +36,11 @@ request. The full build and architecture reference lives in `AGENTS.md` and
 
 ## Test
 
-There is no unit-test target. Validate the pipeline with the hidden CLI mode:
+Run the unit tests, then validate the pipeline with the hidden CLI mode:
+
+```bash
+swift test --scratch-path ~/Library/Developer/OkWhispr/build
+```
 
 ```bash
 say -v Anna -o /tmp/test_de.aiff "Guten Morgen, das ist ein Test."
@@ -56,7 +60,10 @@ Verify the global hotkey without a keypress:
 ## Pull request checklist
 
 - [ ] The build succeeds (`./build.sh`).
+- [ ] The unit tests pass.
 - [ ] The CLI self-tests still pass (German and English).
+- [ ] If you changed the recorder, `--record-selftest` passes, if possible with a
+      Bluetooth headset.
 - [ ] No new telemetry, network calls, or API keys were added.
 - [ ] Code, comments, and commit messages are in English; no emojis or em-dashes.
 - [ ] New on-device engines are added behind the `Transcriber` protocol and

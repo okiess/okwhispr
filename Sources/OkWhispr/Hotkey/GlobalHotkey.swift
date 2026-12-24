@@ -1,6 +1,6 @@
 import Foundation
 import CoreGraphics
-import Carbon.HIToolbox
+import OkWhisprCore
 
 /// A global hold-to-talk hotkey.
 ///
@@ -32,7 +32,15 @@ final class GlobalHotkey {
     private var lastReenableLog = Date.distantPast
 
     /// The modifier key to react to (right Command or fn).
-    fileprivate var activeOption: HotkeyOption = .rightCommand
+    private var activeOption: HotkeyOption = .rightCommand
+    /// Knows whether the key is held. Survives a re-creation of the tap.
+    private var machine = HotkeyStateMachine(key: .rightCommand)
+
+    /// Compares the held state with the physical key while the key is held.
+    private var holdTimer: Timer?
+    private static let holdCheckInterval: TimeInterval = 0.5
+    /// A tap re-creation was requested during a hold and waits for the release.
+    private var reactivationPending = false
 
     /// How long to wait before logging a repeated tap re-enable, so a busy main
     /// thread (e.g. during transcription) does not flood the log.
@@ -46,11 +54,9 @@ final class GlobalHotkey {
     /// is held (a shortcut such as fn+Left or right-Cmd+C, not a dictation).
     /// The matching key-up then does not fire `onStop`.
     var onCancel: (() -> Void)?
-
-    /// Whether the configured modifier is currently held down.
-    fileprivate var isHeld = false
-    /// Set when the current hold turned out to be part of a shortcut.
-    fileprivate var holdCancelled = false
+    /// Called on the main thread when the user presses any key other than the
+    /// hotkey. It does not say which key.
+    var onOtherKey: (() -> Void)?
 
     /// Counts tap re-creations so a device-change recovery is diagnosable in the log.
     private var reactivationCount = 0
@@ -60,11 +66,15 @@ final class GlobalHotkey {
     /// Registers the tap for the given hold-to-talk modifier key. Calling it
     /// again (e.g. after the user picks another key) re-creates the tap.
     func register(option: HotkeyOption) {
-        unregister()
-
+        stopHoldCheck()
         activeOption = option
-        isHeld = false
-        holdCancelled = false
+        machine = HotkeyStateMachine(key: option.key)
+        createTap()
+    }
+
+    private func createTap() {
+        unregister()
+        reactivationPending = false
         warnedMissingPermission = false
         lastReenableLog = .distantPast
 
@@ -94,7 +104,7 @@ final class GlobalHotkey {
         CGEvent.tapEnable(tap: tap, enable: true)
         startHealthCheck()
 
-        AppLogger.log("global hotkey tap registered (key=\(option.rawValue), keyCode=\(option.keyCode), inputMonitoring=\(Permissions.inputMonitoringGranted))")
+        AppLogger.log("global hotkey tap registered (key=\(activeOption.rawValue), inputMonitoring=\(Permissions.inputMonitoringGranted))")
     }
 
     // A health check that keeps the tap alive. macOS disables a tap when the
@@ -131,7 +141,7 @@ final class GlobalHotkey {
 
     /// Re-enables the tap after the system disabled it (called from the C
     /// callback on tap-disabled events, when the main thread was busy).
-    fileprivate func reenableTap() {
+    private func reenableTap() {
         if let tap = eventTap {
             CGEvent.tapEnable(tap: tap, enable: true)
         }
@@ -141,11 +151,18 @@ final class GlobalHotkey {
     /// Monitoring is granted while the app is already running, because a tap
     /// created before the grant never starts receiving events, and after an
     /// input device change (e.g. AirPods), when a Bluetooth reconnect can leave
-    /// the tap as a "dead tap" that only a re-creation recovers. register() runs
+    /// the tap as a "dead tap" that only a re-creation recovers. createTap() runs
     /// unregister() first, so this is a clean, idempotent re-creation.
+    ///
+    /// While the key is held it waits for the release, because an event that
+    /// falls into the gap between the old and the new tap would be lost.
     func reactivate() {
+        guard !machine.isHeld else {
+            reactivationPending = true
+            return
+        }
         reactivationCount &+= 1
-        register(option: activeOption)
+        createTap()
         let enabled = eventTap.map { CGEvent.tapIsEnabled(tap: $0) } ?? false
         AppLogger.log("hotkey tap re-created (#\(reactivationCount)), enabled=\(enabled)")
     }
@@ -162,74 +179,86 @@ final class GlobalHotkey {
         runLoopSource = nil
         eventTap = nil
     }
+
+    // MARK: - Events
+
+    /// Handles one event from the tap. Runs on the main thread and must return
+    /// quickly, or macOS disables the tap.
+    fileprivate func handle(type: CGEventType, event: CGEvent) {
+        switch type {
+        case .tapDisabledByTimeout, .tapDisabledByUserInput:
+            AppLogger.log("tap DISABLED by \(type == .tapDisabledByTimeout ? "timeout" : "userInput"), re-enabling")
+            reenableTap()
+        case .flagsChanged:
+            let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
+            perform(machine.flagsChanged(keyCode: keyCode, flags: event.flags.rawValue))
+        case .keyDown:
+            // The app's own Cmd-V is not something the user typed.
+            guard event.getIntegerValueField(.eventSourceUnixProcessID) != Int64(getpid()) else { return }
+            onOtherKey?()
+            perform(machine.otherKeyDown())
+        default:
+            break
+        }
+    }
+
+    private func perform(_ action: HotkeyStateMachine.Action?) {
+        if let action {
+            AppLogger.log("hotkey \(activeOption.rawValue): \(action)")
+            switch action {
+            case .start: onStart?()
+            case .stop: onStop?()
+            case .cancel: onCancel?()
+            }
+        }
+        // The release of a cancelled hold yields no action, so this depends on
+        // the state and not on the action.
+        if machine.isHeld {
+            startHoldCheck()
+        } else {
+            stopHoldCheck()
+            if reactivationPending { scheduleReactivation() }
+        }
+    }
+
+    /// Not done at once: this can run inside the callback of the tap itself.
+    private func scheduleReactivation() {
+        reactivationPending = false
+        DispatchQueue.main.async { self.reactivate() }
+    }
+
+    private func startHoldCheck() {
+        guard holdTimer == nil else { return }
+        checkPhysicalKey()
+        let timer = Timer(timeInterval: Self.holdCheckInterval, repeats: true) { [weak self] _ in
+            self?.checkPhysicalKey()
+        }
+        // Common modes, so it also runs while a menu is open.
+        RunLoop.main.add(timer, forMode: .common)
+        holdTimer = timer
+    }
+
+    private func stopHoldCheck() {
+        holdTimer?.invalidate()
+        holdTimer = nil
+    }
+
+    private func checkPhysicalKey() {
+        guard let action = machine.reconcile(physicallyDown: activeOption.isPhysicallyDown) else {
+            if !machine.isHeld { perform(nil) }
+            return
+        }
+        AppLogger.log("the release of the hotkey was missed; recovered")
+        perform(action)
+    }
 }
 
 // The C-compatible callback. It is a global value (no captures) so it can be
-// handed to CGEvent.tapCreate. It reacts only to the configured modifier key and
-// dispatches down/up on the main thread, then passes the event on untouched so
-// the modifier keeps working system-wide.
-private let eventTapCallback: CGEventTapCallBack = { proxy, type, event, userInfo in
-    // The system disables the tap (by timeout or user input) when the main run
-    // loop is slow — e.g. while transcribing on the CPU. Re-enable it so hold-to-
-    // talk keeps working after a long transcription.
-    if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-        AppLogger.log("tap DISABLED by \(type == .tapDisabledByTimeout ? "timeout" : "userInput"), re-enabling")
-        GlobalHotkey.shared.reenableTap()
-        return Unmanaged.passUnretained(event)
+// handed to CGEvent.tapCreate. The event is passed on untouched, so the modifier
+// keeps working system-wide.
+private let eventTapCallback: CGEventTapCallBack = { _, type, event, userInfo in
+    if let userInfo {
+        Unmanaged<GlobalHotkey>.fromOpaque(userInfo).takeUnretainedValue().handle(type: type, event: event)
     }
-
-    guard let userInfo else {
-        return Unmanaged.passUnretained(event)
-    }
-    let hotkey = Unmanaged<GlobalHotkey>.fromOpaque(userInfo).takeUnretainedValue()
-
-    // Another key while the hotkey is held means a shortcut (fn+Left,
-    // right-Cmd+C, ...), not dictation: cancel the capture once.
-    if type == .keyDown {
-        if hotkey.isHeld && !hotkey.holdCancelled {
-            hotkey.holdCancelled = true
-            AppLogger.log("key pressed while \(hotkey.activeOption.rawValue) held; cancelling capture")
-            hotkey.onCancel?()
-        }
-        return Unmanaged.passUnretained(event)
-    }
-    guard type == .flagsChanged else {
-        return Unmanaged.passUnretained(event)
-    }
-
-    let keycode = event.getIntegerValueField(.keyboardEventKeycode)
-    let option = hotkey.activeOption
-    let isDown: Bool
-    switch option {
-    case .rightCommand:
-        // The keycode distinguishes right from left Command.
-        guard UInt32(keycode) == option.keyCode else {
-            return Unmanaged.passUnretained(event)
-        }
-        isDown = event.flags.contains(option.flag)
-    case .fn:
-        // Match on the fn flag transition, not only keycode 63: the Globe key
-        // of some keyboards reports a different keycode. Other modifiers
-        // pressed while fn is held do not change the flag and are ignored.
-        isDown = event.flags.contains(option.flag)
-        guard isDown != hotkey.isHeld else {
-            return Unmanaged.passUnretained(event)
-        }
-    }
-
-    AppLogger.log("flagsChanged key=\(option.rawValue) keyCode=\(keycode) \(isDown ? "DOWN" : "UP")")
-    if isDown {
-        hotkey.isHeld = true
-        hotkey.holdCancelled = false
-        hotkey.onStart?()
-    } else {
-        hotkey.isHeld = false
-        if !hotkey.holdCancelled {
-            hotkey.onStop?()
-        }
-        hotkey.holdCancelled = false
-    }
-
-    // Pass the event on untouched so the modifier keeps working everywhere.
     return Unmanaged.passUnretained(event)
 }

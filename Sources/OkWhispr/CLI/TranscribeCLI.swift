@@ -20,7 +20,7 @@ enum TranscribeCLI {
     static func launchIfRequested(_ arguments: [String]) -> Bool {
         // A hotkey self-test (no physical keypress needed). Checked first so it
         // never loads the heavy model.
-        if launchHotkeySelftest(arguments) {
+        if launchHotkeySelftest(arguments) || RecordSelftest.launchIfRequested(arguments) {
             return true
         }
         guard let idx = arguments.firstIndex(of: "--transcribe"), arguments.count > idx + 1 else {
@@ -169,7 +169,7 @@ enum TranscribeCLI {
             let src = CGEventSource(stateID: .hidSystemState)
             if let down = CGEvent(keyboardEventSource: src, virtualKey: CGKeyCode(option.keyCode), keyDown: true) {
                 down.type = .flagsChanged
-                down.flags = option.flag
+                down.flags = option.syntheticFlags
                 down.post(tap: .cgSessionEventTap)
             }
             try? await Task.sleep(nanoseconds: 250_000_000)

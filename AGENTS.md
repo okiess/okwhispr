@@ -60,7 +60,15 @@ Notes:
 
 ## Test
 
-No unit-test target exists. The pipeline is validated with the hidden CLI mode:
+Unit tests cover the pure logic in `OkWhisprCore` (hotkey state machine,
+dictation flow, capture gate). Add logic there, not in the app target, when it
+can be tested without UI or hardware:
+
+```bash
+swift test --scratch-path ~/Library/Developer/OkWhispr/build
+```
+
+The transcription pipeline is validated with the hidden CLI mode:
 
 ```bash
 # German and English test clips from the system voices
@@ -72,14 +80,22 @@ BIN=~/Library/Developer/OkWhispr/build/debug/OkWhispr
 "$BIN" --transcribe /tmp/test_en.aiff --language en
 ```
 
-Verify the global hotkey without a real keypress:
+Measure the recorder with the current default microphone (nothing is saved). Run
+it with AirPods after every change in `Recording/`:
+
+```bash
+"$BIN" --record-selftest --count 5 --seconds 2 --gap 0
+```
+
+Verify the global hotkey without a real keypress (do not type meanwhile, another
+key cancels the simulated hold):
 
 ```bash
 ~/Applications/OkWhispr.app/Contents/MacOS/OkWhispr --hotkey-selftest
 ```
 
-It prints `PASSED` / `FAILED` with the Accessibility state. A `FAILED` with
-`trusted=false` means Accessibility permission is not granted yet.
+It prints `PASSED` / `FAILED` with the permission state. A `FAILED` with
+`inputMonitoring=false` means Input Monitoring is not granted yet.
 
 Logs: `~/Library/Logs/OkWhispr.log`.
 
@@ -103,7 +119,7 @@ A real signature (anything but ad hoc) is signed with `--options runtime`
 - `com.apple.security.app-sandbox = false` - the app types into the frontmost
   app via a CGEventTap and pastes with Cmd-V, which needs Accessibility and is
   incompatible with the sandbox.
-- `com.apple.security.device.audio-input = true` - AVAudioEngine microphone
+- `com.apple.security.device.audio-input = true` - microphone
   access under the hardened runtime.
 
 There is intentionally no `network.client` or `keychain-access-groups`: the app
@@ -160,17 +176,23 @@ codesign -dv --verbose=4 ~/Applications/OkWhispr.app  # shows the runtime
 Pipeline:
 
 ```
-hold right Cmd  ->  AVAudioEngine records the mic (mono Float32)
+hold right Cmd  ->  AVCaptureSession records the mic (16 kHz mono Float32)
 release Cmd     ->  Cohere Transcribe 2B (MLX) transcribes locally
                   ->  text goes on the pasteboard and is pasted with Cmd-V
                       (the previous clipboard content is restored afterwards)
 ```
 
-The source tree (`Sources/OkWhispr/`):
+`Sources/OkWhisprCore/` holds the pure logic. `DictationFlow` decides what happens
+from key press to transcript, and `AppState` only carries out its effects.
+
+The app source tree (`Sources/OkWhispr/`):
 
 - `App/`        menu bar scene, app delegate, hotkey wiring, `AppState`.
-- `Hotkey/`     `CGEventTap` on flags-changed; hold right Cmd. Needs Accessibility.
-- `Recording/`  `AVAudioEngine` mic capture plus the `WAVWriter`.
+- `Hotkey/`     `CGEventTap` on flags-changed; hold right Cmd. Needs Input Monitoring.
+- `Recording/`  `AVCaptureSession` mic capture plus the `WAVWriter`. Do not go
+  back to `AVAudioEngine`: with AirPods it stops itself on the profile switch and
+  needs seconds to restart. All session work stays off the main thread, because
+  the event tap callback must return quickly.
 - `Transcription/`  `Transcriber` protocol, `CohereTranscriber` (MLX), an Apple
   on-device engine (`SpeechAnalyzer`, macOS 26+), and the registry.
 - `Input/`      pasteboard plus synthetic Cmd-V injection.
@@ -190,8 +212,8 @@ new engine and register it in `TranscriberRegistry`.
 - Apple on-device engine: `SpeechAnalyzer` / `SpeechTranscriber` (macOS 26+),
   using the system speech model. Unavailable on macOS 15. Cohere stays the
   default. CLI: `--engine apple`.
-- Both the hotkey and pasting require Accessibility permission. Without it, the
-  hotkey does not fire and the transcript is only copied to the clipboard.
+- The hotkey requires Input Monitoring permission. Pasting requires Accessibility
+  permission; without it the transcript is only copied to the clipboard.
 - Launch-at-login persistence is not guaranteed with an ad-hoc signature,
   because each rebuild changes the signature and can reset TCC permissions. For a
   stable experience sign with a stable identity (a Developer ID from

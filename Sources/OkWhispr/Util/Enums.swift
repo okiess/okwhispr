@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import OkWhisprCore
 
 /// The transcription engines OkWhispr can run.
 enum TranscriptionEngine: String, CaseIterable, Codable {
@@ -59,19 +60,32 @@ enum HotkeyOption: String, CaseIterable, Codable {
         }
     }
 
-    /// The flag that is set while the modifier is held.
-    var flag: CGEventFlags {
+    /// The key as the hotkey state machine knows it.
+    var key: HotkeyKey {
         switch self {
-        case .rightCommand: return .maskCommand
-        case .fn: return .maskSecondaryFn
+        case .rightCommand: return .rightCommand
+        case .fn: return .fn
         }
     }
 
-    /// Short symbol for tooltips ("right ⌘", "fn").
-    var symbol: String {
+    /// Whether the key is down right now, read from the hardware state.
+    var isPhysicallyDown: Bool {
         switch self {
-        case .rightCommand: return "⌘"
-        case .fn: return "fn"
+        case .rightCommand:
+            return CGEventSource.keyState(.hidSystemState, key: CGKeyCode(keyCode))
+        case .fn:
+            return CGEventSource.flagsState(.hidSystemState).contains(.maskSecondaryFn)
+        }
+    }
+
+    /// Flags of a synthetic key press in the hotkey self-test.
+    var syntheticFlags: CGEventFlags {
+        switch self {
+        case .rightCommand:
+            // NX_DEVICERCMDKEYMASK: tells the right Command key from the left.
+            return CGEventFlags(rawValue: CGEventFlags.maskCommand.rawValue | 0x10)
+        case .fn:
+            return .maskSecondaryFn
         }
     }
 }
