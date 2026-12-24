@@ -11,23 +11,6 @@ struct SettingsView: View {
     @State private var pendingDelete: [ModelInfo]? = nil
     @State private var pendingDeleteAll = false
 
-    private static let languages: [String] = [
-        "de",
-        "en",
-        "fr",
-        "es",
-        "it",
-        "pt",
-        "nl",
-        "pl",
-        "el",
-        "vi",
-        "zh",
-        "ar",
-        "ja",
-        "ko",
-    ]
-
     var body: some View {
         TabView {
             generalTab
@@ -63,7 +46,7 @@ struct SettingsView: View {
     private var generalTab: some View {
         Form {
             Picker(L.settingsLanguage, selection: $settings.language) {
-                ForEach(Self.languages, id: \.self) { code in
+                ForEach(SettingsStore.languages, id: \.self) { code in
                     Text(L.languageName(code)).tag(code)
                 }
             }

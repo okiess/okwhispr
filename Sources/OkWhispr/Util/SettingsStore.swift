@@ -13,7 +13,6 @@ final class SettingsStore: ObservableObject {
         static let engine = "sw.engine"
         static let variant = "sw.cohereVariant"
         static let hotkey = "sw.hotkey"
-        static let launchAtLogin = "sw.launchAtLogin"
         static let pasteAfter = "sw.pasteAfter"
         static let silenceGuardMs = "sw.silenceGuardMs"
         static let showOverlay = "sw.showOverlay"
@@ -21,9 +20,18 @@ final class SettingsStore: ObservableObject {
         static let unloadMinutes = "sw.unloadMinutes"
     }
 
+    /// Languages of the Cohere model, in the order of the Settings menu.
+    static let languages = ["de", "en", "fr", "es", "it", "pt", "nl", "pl", "el", "vi", "zh", "ar", "ja", "ko"]
+
+    /// The first language of the user that can be dictated, otherwise English.
+    private static let systemLanguage: String = {
+        let codes = Locale.preferredLanguages.compactMap { Locale(identifier: $0).language.languageCode?.identifier }
+        return codes.first(where: languages.contains) ?? "en"
+    }()
+
     // Defaults are applied lazily so the store stays usable before first launch.
     var language: String {
-        get { defaults.string(forKey: Keys.language) ?? "de" }
+        get { defaults.string(forKey: Keys.language) ?? Self.systemLanguage }
         set { defaults.set(newValue, forKey: Keys.language); objectWillChange.send() }
     }
 
@@ -42,10 +50,11 @@ final class SettingsStore: ObservableObject {
         set { defaults.set(newValue.rawValue, forKey: Keys.hotkey); objectWillChange.send() }
     }
 
+    /// Read from the system, because the user can also change it in System
+    /// Settings.
     var launchAtLogin: Bool {
-        get { defaults.bool(forKey: Keys.launchAtLogin) }
+        get { LoginItem.isEnabled }
         set {
-            defaults.set(newValue, forKey: Keys.launchAtLogin)
             LoginItem.setEnabled(newValue)
             objectWillChange.send()
         }

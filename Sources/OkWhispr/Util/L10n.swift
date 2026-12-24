@@ -8,43 +8,20 @@ import OkWhisprCore
 /// not available. Instead the UI reads its strings from `L`, which returns the
 /// text for the current language.
 ///
-/// Two languages exist: English (the default and the fallback) and German,
-/// chosen automatically from the macOS system locale. Language is NOT a user
-/// setting; it is resolved from the system. Change the system language and
-/// relaunch to switch. The menu-bar menu is rebuilt on every open and SwiftUI
-/// re-evaluates on relaunch, so both pick up the current language.
+/// Two languages exist: English (the default and the fallback) and German. macOS
+/// chooses between them by the order of the preferred languages. Language is NOT a
+/// user setting; change the system language and relaunch to switch.
 ///
 /// Developer-facing text (AppLogger logs, the CLI test mode) is intentionally
 /// left in English and does not go through `L`.
-enum UILanguage {
-    case english
-    case german
+enum UILanguage: String {
+    case english = "en"
+    case german = "de"
 
-    /// German when the system language is German; English otherwise. English is
-    /// both the default and the fallback, so any non-German system yields
-    /// English.
-    static var current: UILanguage {
-        // The primary system language.
-        if Locale.autoupdatingCurrent.language.languageCode?.identifier == "de" {
-            return .german
-        }
-        // Scan the preferred list too: entries are BCP-47 tags on most OS
-        // versions but display names on some, so check both forms.
-        for preferred in Locale.preferredLanguages {
-            let base = preferred.split(separator: "-").first.map(String.init) ?? ""
-            if base == "de" || base.lowercased() == "deutsch" {
-                return .german
-            }
-        }
-        return .english
-    }
-
-    var code: String {
-        switch self {
-        case .german: return "de"
-        case .english: return "en"
-        }
-    }
+    static let current: UILanguage = {
+        let best = Bundle.preferredLocalizations(from: ["en", "de"], forPreferences: Locale.preferredLanguages).first
+        return best.flatMap(UILanguage.init) ?? .english
+    }()
 }
 
 /// All user-facing UI strings, resolved for `UILanguage.current`.
@@ -91,8 +68,8 @@ enum L {
         "⚠︎ \(error)"
     }
     static var statusInputMonitoring: String {
-        de("⚠︎ Eingabeüberwachung aktivieren (Kurzdruck reagiert nicht)",
-           en: "⚠︎ Enable Input Monitoring (tap won't fire)")
+        de("⚠︎ Eingabeüberwachung aktivieren (Diktiertaste reagiert nicht)",
+           en: "⚠︎ Enable Input Monitoring (dictation key won't work)")
     }
     static func statusReady(languageCode: String) -> String {
         let code = languageCode.uppercased()
@@ -285,7 +262,7 @@ enum L {
            en: "Where the model files are stored on disk.")
     }
     static var settingsRevealInFinder: String {
-        de("In Finder anzeigen", en: "Reveal in Finder")
+        de("Im Finder anzeigen", en: "Reveal in Finder")
     }
     static var settingsDownloadedModels: String {
         de("Heruntergeladene Modelle", en: "Downloaded models")
@@ -328,7 +305,7 @@ enum L {
            en: "Required to record your speech.")
     }
     static var permAccessibility: String {
-        de("Zugänglichkeit", en: "Accessibility")
+        de("Bedienungshilfen", en: "Accessibility")
     }
     static var permAccessibilityHelp: String {
         de("Erforderlich, damit das Transkript (⌘V) in die genutzte App eingegeben werden kann.",
@@ -338,11 +315,11 @@ enum L {
         de("Eingabeüberwachung", en: "Input Monitoring")
     }
     static var permInputMonitoringHelp: String {
-        de("Erforderlich für das globale Tastenkürzel. Ohne sie erhält der rechte-⌘-Druck keine Tasten und das Diktat-Kürzel reagiert nicht. Wenn sie aktiv angezeigt wird, der Druck aber trotzdem nicht reagiert, ist sie möglicherweise an eine frühere App-Signatur gebunden. Nutze unten „Zurücksetzen & erneut anfordern“.",
-           en: "Required for the global hotkey. Without it the right-⌘ tap gets no keys and the dictation hotkey does not fire. If it shows on but the tap still does not fire, it may be tied to a previous app signature. Use \"Reset & re-request\" below.")
+        de("Erforderlich für das globale Tastenkürzel. Ohne sie reagiert die Diktiertaste nicht. Ist sie laut Systemeinstellungen aktiv und die Taste reagiert trotzdem nicht, gehört sie möglicherweise zu einer früheren App-Version. Nutze unten „Zurücksetzen & erneut anfordern“.",
+           en: "Required for the global hotkey. Without it the dictation key does not work. If System Settings shows it as on and the key still does not work, it may belong to an earlier version of the app. Use \"Reset & re-request\" below.")
     }
     static var permStillNotWorking: String {
-        de("Noch nicht funktionierend?", en: "Still not working?")
+        de("Funktioniert es noch nicht?", en: "Still not working?")
     }
     static var permStaleExplanation: String {
         de("Nach einer Signaturänderung können Berechtigungen veralten. Zurücksetzen entfernt sie, damit du sie für den aktuellen Build neu vergeben kannst.",
@@ -352,7 +329,7 @@ enum L {
         de("Zurücksetzen & erneut anfordern", en: "Reset & re-request")
     }
     static var permGranted: String {
-        de("Zugelassen", en: "Granted")
+        de("Erlaubt", en: "Granted")
     }
     static var permGrant: String {
         de("Erlauben…", en: "Grant…")
@@ -372,14 +349,14 @@ enum L {
     static func variantName(_ variant: CohereVariant) -> String {
         switch variant {
         case .fp16:
-            return de("FP16 (am Größten, ~3,8 GB)",
-                      en: "FP16 (largest, ~3.8 GB)")
+            return de("FP16 (höchste Präzision, ~3,8 GB)",
+                      en: "FP16 (highest precision, ~3.8 GB)")
         case .int5:
             return de("INT5 (Standard, ~1,6 GB, empfohlen)",
                       en: "INT5 (default, ~1.6 GB, recommended)")
         case .int8:
-            return de("INT8 (~2,2 GB, höchste Qualität)",
-                      en: "INT8 (~2.2 GB, highest quality)")
+            return de("INT8 (höhere Präzision, ~2,2 GB)",
+                      en: "INT8 (higher precision, ~2.2 GB)")
         }
     }
     static func hotkeyName(_ hotkey: HotkeyOption) -> String {
