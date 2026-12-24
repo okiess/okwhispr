@@ -201,6 +201,21 @@ The app source tree (`Sources/OkWhispr/`):
 - `Permissions/`  microphone, accessibility, and login-item handling.
 - `Util/`       settings (`UserDefaults`), logger, enums.
 
+Rules that are easy to break:
+
+- The model is loaded from disk without any request. The library asks Hugging Face
+  on every load with `offlineMode: false`, so only use that for a missing or
+  incomplete model. Test with `HF_ENDPOINT=http://127.0.0.1:9`: the start must not
+  become slower.
+- Test a first download with `QWEN3_CACHE_DIR` pointing to a temporary folder
+  (about 1.7 GB), not by deleting the real model.
+- Command line modes start in `EntryPoint` without the SwiftUI app. Do not create
+  `AppState` there.
+- Do not implement `applicationShouldTerminate` to stay resident. It blocks logout
+  and restart.
+- Write transcripts to the pasteboard only through `TextInjector`, which restores
+  the previous content and keeps the text on this Mac.
+
 Engine pluggability: transcription is behind the `Transcriber` protocol, so a new
 on-device engine can be added without touching the recording or UI layers. Add a
 new engine and register it in `TranscriberRegistry`.
