@@ -98,10 +98,26 @@ enum L {
         let code = languageCode.uppercased()
         return de("Bereit · \(code)", en: "Ready · \(code)")
     }
-    static func statusPreparing(percent: Double) -> String {
-        let value = Int(percent.rounded())
-        return de("Modell wird geladen… \(value) %",
-                  en: "Preparing model… \(value) %")
+    static func modelStatus(_ status: ModelStatus) -> String {
+        switch status {
+        case .notDownloaded:
+            return de("Modell nicht vorhanden, Download beim nächsten Diktat",
+                      en: "Model not downloaded, starts with the next dictation")
+        case .loading(progress: nil):
+            return de("Modell wird geladen…", en: "Loading model…")
+        case .loading(progress: let progress?):
+            let percent = Int((progress * 100).rounded())
+            return de("Modell wird heruntergeladen… \(percent) %",
+                      en: "Downloading model… \(percent) %")
+        case .ready:
+            return de("Bereit", en: "Ready")
+        case .failed(let error):
+            return errModelLoad(error)
+        }
+    }
+    /// Overlay text when the hotkey is pressed before the model is downloaded.
+    static var noticeDownloading: String {
+        de("Modell wird zuerst heruntergeladen", en: "The model is downloaded first")
     }
     static var statusStarting: String {
         de("Mikrofon startet…", en: "Starting microphone…")
@@ -243,15 +259,6 @@ enum L {
     }
     static var settingsReload: String {
         de("Neu laden", en: "Reload")
-    }
-    static func statusLoading(name: String) -> String {
-        de("Lade \(name)…", en: "Loading \(name)…")
-    }
-    static var statusReadyShort: String {
-        de("Bereit", en: "Ready")
-    }
-    static var statusNotLoaded: String {
-        de("Noch nicht geladen", en: "Not loaded yet")
     }
     static var settingsStorageLocation: String {
         de("Speicherort", en: "Storage location")

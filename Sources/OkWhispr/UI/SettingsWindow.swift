@@ -35,25 +35,41 @@ enum SettingsWindow {
         NotificationCenter.default.post(name: openRequest, object: nil)
     }
 
-    /// SwiftUI's hardcoded identifier for the `Settings` scene window, with a
-    /// title / view-controller fallback for resilience across OS versions.
+    /// Scene ID of the hidden window that hosts `SettingsContextView`. SwiftUI
+    /// also uses it as the window identifier.
+    static let contextWindowID = "OkWhispr.SettingsContext"
+
+    /// SwiftUI's hardcoded identifier for the `Settings` scene window.
     private static let identifier = "com_apple_SwiftUI_Settings_window"
 
-    /// Finds the currently open Settings window, if any.
+    /// Finds the currently open Settings window, if any. The hidden context window
+    /// has to be excluded: its view is also called "Settings...", and mixing them
+    /// up leaves the Dock icon behind when the real window closes.
     static func find() -> NSWindow? {
-        NSApp.windows.first { window in
-            if window.identifier?.rawValue == identifier { return true }
-            if window.styleMask.contains(.titled),
-               window.title.localizedCaseInsensitiveContains("settings")
-                || window.title.localizedCaseInsensitiveContains("preferences") {
-                return true
-            }
-            if let vc = window.contentViewController,
-               String(describing: type(of: vc)).contains("Settings") {
-                return true
-            }
-            return false
+        let candidates = NSApp.windows.filter {
+            !($0.identifier?.rawValue.contains(contextWindowID) ?? false)
         }
+        return candidates.first { $0.identifier?.rawValue == identifier }
+            ?? candidates.first(where: looksLikeSettings)
+    }
+
+    /// Fallback in case a macOS version uses another identifier.
+    private static func looksLikeSettings(_ window: NSWindow) -> Bool {
+        guard window.styleMask.contains(.titled) else { return false }
+        if let controller = window.contentViewController,
+           String(describing: type(of: controller)).contains("Settings") {
+            return true
+        }
+        return ["settings", "preferences"].contains { window.title.localizedCaseInsensitiveContains($0) }
+    }
+
+    /// The window appears shortly after the open action.
+    static func waitUntilOpen() async -> NSWindow? {
+        for _ in 0..<10 {
+            try? await Task.sleep(nanoseconds: 150_000_000)
+            if let window = find(), window.isVisible { return window }
+        }
+        return nil
     }
 }
 
@@ -76,10 +92,9 @@ struct SettingsContextView: View {
                     NSApp.activate(ignoringOtherApps: true)
                     openSettings()
 
-                    // The window is created just after the action; force it
-                    // forward so it is not left behind the front app.
-                    try? await Task.sleep(nanoseconds: 150_000_000)
-                    if let window = SettingsWindow.find() {
+                    // Force the window forward so it is not left behind the front
+                    // app.
+                    if let window = await SettingsWindow.waitUntilOpen() {
                         window.makeKeyAndOrderFront(nil)
                         window.orderFrontRegardless()
                         // A brief elevation beats other windows that steal focus.
@@ -89,6 +104,9 @@ struct SettingsContextView: View {
                             window.level = .normal
                         }
                         DockIcon.watchClose(of: window)
+                    } else {
+                        AppLogger.error("the Settings window did not open")
+                        DockIcon.hide()
                     }
                 }
             }
@@ -109,6 +127,10 @@ enum DockIcon {
         NSApp.setActivationPolicy(.regular)
     }
 
+    static func hide() {
+        NSApp.setActivationPolicy(.accessory)
+    }
+
     /// Watches the given window and returns to the menu-bar-only state when it
     /// closes.
     static func watchClose(of window: NSWindow) {
@@ -127,7 +149,7 @@ enum DockIcon {
                     NotificationCenter.default.removeObserver(observer)
                     closeObserver = nil
                 }
-                NSApp.setActivationPolicy(.accessory)
+                hide()
             }
         }
     }

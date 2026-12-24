@@ -1,5 +1,6 @@
 import Foundation
 import CohereTranscribeASR
+import OkWhisprCore
 
 /// Local, fully-offline speech-to-text using the Cohere Transcribe 2B model
 /// run on Apple Silicon through MLX. This is the default engine.
@@ -11,48 +12,61 @@ final class CohereTranscriber: Transcriber, @unchecked Sendable {
 
     let name: String
     private let variant: CohereVariant
-    private let language: String
-    private var model: CohereTranscribeModel?
+    private let model = SharedLoad<CohereVariant, CohereTranscribeModel>()
     private let queue = DispatchQueue(label: "com.inceedo.okwhispr.cohere")
 
-    /// Progress callback during the first-time model download (0.0 - 1.0).
+    /// Progress of the model download (0.0 - 1.0), on the main thread.
     var onProgress: ((Double) -> Void)?
 
-    init(variant: CohereVariant, language: String) {
+    init(variant: CohereVariant) {
         self.variant = variant
-        self.language = language
         self.name = "Cohere Transcribe 2B (\(variant.rawValue))"
     }
 
-    var isLoaded: Bool { model != nil }
+    var isLoaded: Bool { model.value != nil }
 
-    /// Downloads (first time) and loads the model into memory.
+    var needsDownload: Bool { !isLoaded && !ModelStorage.isDownloaded(variant) }
+
+    /// Loads the model into memory, and downloads it before if necessary. The
+    /// language does not matter here; it is passed with every transcription.
     func ensureLoaded(language: String) async throws {
-        if model != nil { return }
         let modelId = Self.modelId(for: variant)
-        AppLogger.log("loading Cohere model: \(modelId)")
-        let loaded = try await CohereTranscribeModel.load(
-            modelId,
-            offlineMode: false,
-            progressHandler: { [weak self] p in
-                DispatchQueue.main.async { self?.onProgress?(p) }
+        _ = try await model.load(variant) { [weak self] in
+            try await Self.load(modelId) { progress in
+                DispatchQueue.main.async { self?.onProgress?(progress) }
             }
-        )
-        self.model = loaded
-        AppLogger.log("Cohere model loaded: \(modelId)")
+        }
+    }
+
+    /// The files on disk always win. With `offlineMode: false` the library asks
+    /// Hugging Face on every load, which takes minutes without a connection and
+    /// fails when the server reports an error.
+    private static func load(
+        _ modelId: String, onProgress: @escaping @Sendable (Double) -> Void
+    ) async throws -> CohereTranscribeModel {
+        do {
+            let model = try await CohereTranscribeModel.load(modelId, offlineMode: true)
+            AppLogger.log("Cohere model loaded from disk: \(modelId)")
+            return model
+        } catch {
+            AppLogger.log("Cohere model is not complete on disk, downloading \(modelId) (\(error))")
+        }
+        let model = try await CohereTranscribeModel.load(modelId, offlineMode: false, progressHandler: onProgress)
+        AppLogger.log("Cohere model downloaded and loaded: \(modelId)")
+        return model
     }
 
     /// Transcribes a mono Float32 clip. Inference runs on a private serial
     /// queue so it never blocks the main thread and clips are processed
     /// one at a time (dictation is sequential, hold-to-talk).
     func transcribe(_ audio: [Float], sampleRate: Int, language: String) async throws -> String {
-        guard let model else {
+        guard let model = model.value else {
             throw TranscriberError.unavailable("Cohere model is not loaded yet.")
         }
-        return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<String, Error>) in
-            self.queue.async {
+        return await withCheckedContinuation { continuation in
+            queue.async {
                 let text = model.transcribe(audio: audio, sampleRate: sampleRate, language: language)
-                cont.resume(returning: text.trimmingCharacters(in: .whitespacesAndNewlines))
+                continuation.resume(returning: text.trimmingCharacters(in: .whitespacesAndNewlines))
             }
         }
     }

@@ -61,17 +61,8 @@ enum TranscribeCLI {
         let progress: (Double) -> Void = { p in
             FileHandle.standardError.write(Data(String(format: "loading model… %.0f%%\n", p * 100).utf8))
         }
-        let transcriber: Transcriber
-        switch engine {
-        case .cohere:
-            let cohere = CohereTranscriber(variant: variant, language: language)
-            cohere.onProgress = progress
-            transcriber = cohere
-        case .apple:
-            let apple = AppleOnDeviceTranscriber(language: language)
-            apple.onProgress = progress
-            transcriber = apple
-        }
+        let transcriber = TranscriberRegistry.make(engine: engine, variant: variant)
+        transcriber.onProgress = progress
         do {
             try await transcriber.ensureLoaded(language: language)
             let start = Date()

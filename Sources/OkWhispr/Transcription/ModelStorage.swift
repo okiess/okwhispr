@@ -129,6 +129,14 @@ final class ModelStorage: ObservableObject {
         return found.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
     }
 
+    /// Whether the weights of a variant are on disk, in either cache layout.
+    nonisolated static func isDownloaded(_ variant: CohereVariant) -> Bool {
+        let modelId = CohereTranscriber.modelId(for: variant)
+        let base = resolveBase()
+        return isModelDirectory(base.appendingPathComponent("models/\(modelId)", isDirectory: true))
+            || isModelDirectory(base.appendingPathComponent(sanitizedCacheKey(modelId), isDirectory: true))
+    }
+
     // MARK: - Helpers
 
     nonisolated private static let cacheDirectoryName = "qwen3-speech"

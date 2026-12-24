@@ -38,14 +38,11 @@ struct SettingsView: View {
                 .tabItem { Label(L.tabPermissions, systemImage: "lock.shield") }
         }
         .frame(width: 460, height: 440)
-        .onReceive(NotificationCenter.default.publisher(for: .didChangeSettings)) { _ in
+        .onChange(of: settings.engine) { _, _ in
             appState.applySettings()
         }
-        .onChange(of: settings.engine) { _, _ in
-            NotificationCenter.default.post(name: .didChangeSettings, object: nil)
-        }
         .onChange(of: settings.variant) { _, _ in
-            NotificationCenter.default.post(name: .didChangeSettings, object: nil)
+            appState.applySettings()
         }
         .onChange(of: settings.hotkey) { _, newValue in
             // The release of the old key would no longer match the new tap, so
@@ -54,7 +51,7 @@ struct SettingsView: View {
             GlobalHotkey.shared.register(option: newValue)
         }
         .onChange(of: settings.language) { _, _ in
-            NotificationCenter.default.post(name: .didChangeSettings, object: nil)
+            appState.applySettings()
         }
     }
 
@@ -144,11 +141,11 @@ struct SettingsView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(L.settingsModelStatus).font(.headline)
-                    Text(modelStatusText).font(.callout).foregroundStyle(.secondary)
+                    Text(L.modelStatus(appState.modelStatus)).font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button(L.settingsReload) {
-                    NotificationCenter.default.post(name: .didChangeSettings, object: nil)
+                    appState.reloadEngine()
                 }
             }
 
@@ -246,19 +243,6 @@ struct SettingsView: View {
         }
     }
 
-    private var modelStatusText: String {
-        if appState.isModelLoading {
-            return L.statusLoading(name: appState.currentEngine.shortName)
-        }
-        if appState.modelReady {
-            return L.statusReadyShort
-        }
-        if let error = appState.errorMessage {
-            return error
-        }
-        return L.statusNotLoaded
-    }
-
     // MARK: Permissions
 
     private var permissionsTab: some View {
@@ -326,10 +310,4 @@ struct SettingsView: View {
             }
         }
     }
-}
-
-extension Notification.Name {
-    /// Posted when engine / variant / language / paste settings change, so the
-    /// running engine can reload.
-    static let didChangeSettings = Notification.Name("com.inceedo.okwhispr.settingsChanged")
 }

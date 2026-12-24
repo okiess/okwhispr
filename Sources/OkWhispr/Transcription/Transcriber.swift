@@ -2,14 +2,20 @@ import Foundation
 
 /// A pluggable speech-to-text engine.
 ///
-/// The protocol is deliberately small so new engines (e.g. the local MLX
-/// Cohere model) can be added without touching the recording or UI layers.
+/// The protocol is deliberately small so new engines can be added without touching the recording or UI layers.
 protocol Transcriber: AnyObject {
     var name: String { get }
     var isLoaded: Bool { get }
 
-    /// Ensures the model / recognizer is ready. Downloads the model on first
-    /// use where applicable. `language` is an ISO code such as "de" or "en".
+    /// Whether the app has to download a model before this engine can be used.
+    var needsDownload: Bool { get }
+
+    /// Progress of a download (0...1), called on the main thread.
+    var onProgress: ((Double) -> Void)? { get set }
+
+    /// Ensures the model / recognizer is ready for the language. Downloads the
+    /// model on first use where applicable. `language` is an ISO code such as
+    /// "de" or "en". Concurrent calls share one load.
     func ensureLoaded(language: String) async throws
 
     /// Transcribes a mono Float32 clip. May resample internally.

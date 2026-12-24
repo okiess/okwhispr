@@ -24,7 +24,9 @@ dictation.
 - macOS 15+ (Sequoia), Apple Silicon.
 - Xcode 15+ (for the `swift` toolchain) to build.
 - One-time model download (~1.6 GB for the INT5 variant) on first use. The
-  model is cached in `~/Library/Caches/qwen3-speech/models/`.
+  model is cached in `~/Library/Caches/qwen3-speech/models/`. The app uses the
+  network only for this download. To update the model, delete it in Settings and
+  dictate again.
 
 ## Build and install
 
@@ -92,6 +94,10 @@ release ⌘   ──► Cohere Transcribe 2B (MLX) transcribes locally
               ──► text is put on the pasteboard and pasted with ⌘V
                   (the previous clipboard content is restored afterwards)
 ```
+
+The restore covers images, files, and formatted text. Transcripts are kept out of
+Universal Clipboard, and clipboard managers that follow the
+[nspasteboard.org](http://nspasteboard.org) convention skip pasted ones.
 
 The transcription engine is pluggable behind a small `Transcriber` protocol, so
 other on-device models can be added without touching the recording or UI layers.
