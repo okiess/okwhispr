@@ -12,7 +12,7 @@ struct OkWhisprApp: App {
         // SwiftUI context. It MUST be declared before the Settings scene, or the
         // openSettings action is not resolved and opening Settings fails silently
         // in this menu-bar-only (accessory) app.
-        Window("", id: "OkWhispr.SettingsContext") {
+        Window("", id: SettingsWindow.contextWindowID) {
             SettingsContextView()
         }
         .windowResizability(.contentSize)
