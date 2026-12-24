@@ -17,6 +17,8 @@ struct SettingsView: View {
                 .tabItem { Label(L.tabGeneral, systemImage: "gearshape") }
             modelTab
                 .tabItem { Label(L.tabModel, systemImage: "cpu") }
+            VocabularyView()
+                .tabItem { Label(L.tabVocabulary, systemImage: "character.book.closed") }
             permissionsTab
                 .tabItem { Label(L.tabPermissions, systemImage: "lock.shield") }
         }

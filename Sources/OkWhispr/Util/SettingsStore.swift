@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import OkWhisprCore
 
 /// Persistent user settings, backed by UserDefaults.
 /// A single shared instance is read and written by the app and the Settings UI.
@@ -18,6 +19,7 @@ final class SettingsStore: ObservableObject {
         static let showOverlay = "sw.showOverlay"
         static let speechThresholdDb = "sw.speechThresholdDb"
         static let unloadMinutes = "sw.unloadMinutes"
+        static let vocabulary = "sw.vocabulary"
     }
 
     /// Languages of the Cohere model, in the order of the Settings menu.
@@ -80,6 +82,19 @@ final class SettingsStore: ObservableObject {
     var speechThresholdDb: Double {
         get { defaults.object(forKey: Keys.speechThresholdDb) as? Double ?? -40.0 }
         set { defaults.set(newValue, forKey: Keys.speechThresholdDb); objectWillChange.send() }
+    }
+
+    /// Replacements that are applied to every transcript.
+    var vocabulary: [Vocabulary.Entry] {
+        get {
+            defaults.data(forKey: Keys.vocabulary)
+                .flatMap { try? JSONDecoder().decode([Vocabulary.Entry].self, from: $0) }
+                ?? Vocabulary.defaultEntries
+        }
+        set {
+            defaults.set(try? JSONEncoder().encode(newValue), forKey: Keys.vocabulary)
+            objectWillChange.send()
+        }
     }
 
     /// Minutes without a dictation after which the model leaves the memory.

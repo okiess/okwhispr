@@ -450,8 +450,9 @@ final class AppState: ObservableObject {
                 }
                 // If the background preload has not finished, wait for it here.
                 try await transcriber.ensureLoaded(language: language)
-                let text = try await transcriber.transcribe(
+                let transcript = try await transcriber.transcribe(
                     capture.samples, sampleRate: Int(capture.sampleRate.rounded()), language: language)
+                let text = Vocabulary(entries: settings.vocabulary).apply(to: transcript)
                 lastTranscript = text
                 if text.isEmpty {
                     AppLogger.log("empty transcript; nothing to inject")

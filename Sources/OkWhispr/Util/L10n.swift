@@ -146,6 +146,9 @@ enum L {
     static var tabModel: String {
         de("Modell", en: "Model")
     }
+    static var tabVocabulary: String {
+        de("Wörterbuch", en: "Vocabulary")
+    }
     static var tabPermissions: String {
         de("Berechtigungen", en: "Permissions")
     }
@@ -293,6 +296,22 @@ enum L {
     static func errModelDelete(_ error: String) -> String {
         de("Modell konnte nicht gelöscht werden: \(error)",
            en: "Could not delete model: \(error)")
+    }
+
+    // MARK: - Settings: vocabulary
+
+    static var vocabularyHeard: String {
+        de("Erkannt", en: "Recognized")
+    }
+    static var vocabularyWritten: String {
+        de("Ersetzen durch", en: "Replace with")
+    }
+    static var vocabularyAdd: String {
+        de("Eintrag hinzufügen", en: "Add entry")
+    }
+    static var vocabularyHelp: String {
+        de("Für Namen, die das Modell falsch schreibt. Ersetzt werden nur ganze Wörter, Groß- und Kleinschreibung spielt keine Rolle.",
+           en: "For names that the model spells wrong. Only whole words are replaced, upper and lower case does not matter.")
     }
 
     // MARK: - Settings: permissions
