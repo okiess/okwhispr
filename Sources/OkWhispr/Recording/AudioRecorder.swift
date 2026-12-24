@@ -135,6 +135,9 @@ final class AudioRecorder: @unchecked Sendable {
         queue.async {
             guard let capture = self.active, capture.captureSession != nil,
                   let defaultInputUID, defaultInputUID != capture.deviceUID else { return }
+            // Not a failure: while AirPods connect, the default input can switch
+            // back and forth several times.
+            capture.restarts = 0
             self.restart(capture, reason: "default input changed")
         }
     }
@@ -200,7 +203,7 @@ final class AudioRecorder: @unchecked Sendable {
     // MARK: Capture session (on `queue`)
 
     private func startSession(for capture: ActiveCapture) throws {
-        guard let device = AVCaptureDevice.default(for: .audio) else { throw RecorderError.noInput }
+        guard let device = Self.defaultMicrophone() else { throw RecorderError.noInput }
         capture.generation += 1
         capture.deviceUID = device.uniqueID
 
@@ -230,6 +233,13 @@ final class AudioRecorder: @unchecked Sendable {
         capture.startedAt = AudioClock.now
         guard session.isRunning else { throw RecorderError.cannotOpen(device.localizedName) }
         AppLogger.log("recording started (device \(device.localizedName))")
+    }
+
+    /// Asks Core Audio for the default input, so the device is always the one
+    /// that `AudioDeviceMonitor` reports.
+    private static func defaultMicrophone() -> AVCaptureDevice? {
+        AudioDeviceMonitor.currentDefaultInputUID().flatMap(AVCaptureDevice.init(uniqueID:))
+            ?? AVCaptureDevice.default(for: .audio)
     }
 
     private func observe(_ session: AVCaptureSession, of capture: ActiveCapture) {
