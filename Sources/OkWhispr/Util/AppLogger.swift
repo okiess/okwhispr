@@ -9,7 +9,7 @@ enum AppLogger {
     static let logURL = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Logs/OkWhispr.log")
     private static let oldLogURL = logURL.deletingPathExtension().appendingPathExtension("old.log")
-    private static let maximumBytes: UInt64 = 1_000_000
+    private static let maximumBytes: off_t = 1_000_000
 
     private static let queue = DispatchQueue(label: "com.inceedo.okwhispr.log")
     /// Only used on `queue`.
@@ -29,11 +29,19 @@ enum AppLogger {
     private static func write(_ line: String) {
         let descriptor = open(logURL.path, O_WRONLY | O_APPEND | O_CREAT, 0o600)
         guard descriptor >= 0 else { return }
-        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-        try? handle.write(contentsOf: Data(line.utf8))
-        if let size = try? handle.seekToEnd(), size > maximumBytes {
-            try? FileManager.default.removeItem(at: oldLogURL)
-            try? FileManager.default.moveItem(at: logURL, to: oldLogURL)
-        }
+        defer { close(descriptor) }
+        flock(descriptor, LOCK_EX)
+        _ = line.withCString { Darwin.write(descriptor, $0, strlen($0)) }
+        rotateIfNeeded(descriptor)
+    }
+
+    /// Needs the lock on `descriptor`. If another process has just moved this
+    /// file, the path belongs to a new one, which must not be moved again.
+    private static func rotateIfNeeded(_ descriptor: Int32) {
+        var opened = stat()
+        var current = stat()
+        guard fstat(descriptor, &opened) == 0, opened.st_size > maximumBytes,
+              stat(logURL.path, &current) == 0, current.st_ino == opened.st_ino else { return }
+        rename(logURL.path, oldLogURL.path)
     }
 }
