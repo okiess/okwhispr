@@ -6,7 +6,7 @@ import Combine
 /// and gives predictable, battle-tested behavior for a menu-bar utility.
 ///
 /// The menu is rebuilt every time it opens (NSMenuDelegate) so its status line
-/// reflects the current phase, and a light timer updates the icon.
+/// reflects the current phase.
 @MainActor
 final class StatusItemController: NSObject, NSMenuDelegate {
 
@@ -14,7 +14,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private let appState: AppState
     private let settings = SettingsStore.shared
     private var cancellable: AnyCancellable?
-    private var iconTimer: Timer?
+    private var shownSymbol: String?
 
     init(appState: AppState) {
         self.appState = appState
@@ -24,7 +24,6 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
         configureButton()
         buildMenu()
-        startIconTimer()
 
         // Rebuild the icon whenever the phase or model state changes.
         cancellable = appState.objectWillChange.sink { [weak self] in
@@ -40,30 +39,25 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         updateIcon()
     }
 
-    private func startIconTimer() {
-        // Refresh the icon a few times a second so a listening/transcribing state
-        // is visible even without opening the menu.
-        iconTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.updateIcon() }
-        }
-    }
-
+    /// Only touches the button when something changed. Every assignment redraws
+    /// the item on all displays.
     private func updateIcon() {
         guard let button = statusItem.button else { return }
-        let symbol: String
-        switch appState.phase {
-        case .idle:
-            symbol = appState.modelStatus == .ready ? "mic" : "arrow.down.circle"
-        case .starting, .listening:
-            symbol = "mic.fill"
-        case .transcribing:
-            symbol = "waveform"
-        }
-        if let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "OkWhispr") {
+        if symbol != shownSymbol,
+           let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "OkWhispr") {
             image.isTemplate = true
             button.image = image
+            shownSymbol = symbol
         }
-        button.toolTip = tooltip
+        if button.toolTip != tooltip { button.toolTip = tooltip }
+    }
+
+    private var symbol: String {
+        switch appState.phase {
+        case .idle: return appState.modelStatus == .ready ? "mic" : "arrow.down.circle"
+        case .starting, .listening: return "mic.fill"
+        case .transcribing: return "waveform"
+        }
     }
 
     private var tooltip: String {
@@ -93,6 +87,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
+        updateIcon()
 
         // Status line.
         let statusItem = NSMenuItem(title: statusLine, action: nil, keyEquivalent: "")

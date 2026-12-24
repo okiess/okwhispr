@@ -116,6 +116,7 @@ final class GlobalHotkey {
         healthTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
             self?.checkTapEnabled()
         }
+        healthTimer?.tolerance = 0.5
     }
 
     private func checkTapEnabled() {
