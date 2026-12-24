@@ -25,7 +25,8 @@ dictation.
 - Xcode 15+ (for the `swift` toolchain) to build.
 - One-time model download (~1.6 GB for the INT5 variant) on first use. The
   model is cached in `~/Library/Caches/qwen3-speech/models/`. The app uses the
-  network only for this download. To update the model, delete it in Settings and
+  network only for this download. The model uses about 1.8 GB of memory and is
+  released after 15 minutes without a dictation (can be changed in Settings). To update the model, delete it in Settings and
   dictate again.
 
 ## Build and install
@@ -81,7 +82,8 @@ identity. See `AGENTS.md` for the full signing and notarization notes.
    Input Monitoring → enable OkWhispr). This is required for the global hotkey.
    The menu bar and Settings window guide you through it.
 5. In Settings you can choose the model precision (INT5 recommended), language,
-   and whether to paste automatically.
+   and whether to paste automatically. The vocabulary corrects names that the
+   model spells wrong.
 
 Then, in any text field: **hold the right ⌘ key, speak, release.** The text is
 transcribed locally and pasted where your cursor is.
@@ -150,7 +152,7 @@ ever leaves your machine.
 Sources/OkWhispr/
   App/            menu bar scene, app delegate, hotkey wiring, AppState
   Hotkey/         CGEventTap on flags-changed (hold right ⌘, needs Input Monitoring)
-  Recording/      AVCaptureSession mic capture + WAV writer
+  Recording/      AVCaptureSession mic capture
   Transcription/  Transcriber protocol, CohereTranscriber (MLX), Apple fallback, registry
   Input/          pasteboard + synthetic ⌘V
   UI/             menu bar panel + Settings window

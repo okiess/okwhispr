@@ -1,5 +1,5 @@
 {
-  "originHash" : "89431ea840f925941415574b053c1dc9cae75cf8a26cf72caa68a057b43fc272",
+  "originHash" : "f7e9757b0c05be17ba9c6d5ce4a09d19feba794d05d298906273b0d73cb0d9d6",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -69,7 +69,6 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/soniqo/speech-swift",
       "state" : {
-        "branch" : "main",
         "revision" : "468db5f29e1304a140e3b8d9bb9ec8f2162c13bc"
       }
     },

@@ -50,8 +50,9 @@ Notes:
          "$SCRATCH/.buildSystem_release" "$SCRATCH/.buildSystem_debug"
   ```
 - `build.sh` bundles `mlx.metallib` into the `.app` so MLX can load its GPU
-  kernels at runtime. If a build warns that the metallib was not found, the
-  installed app may fail to load the model.
+  kernels at runtime. If the metallib is not found, the
+  build stops, because the app could not run the model. The app is signed in a
+  staging folder and only then replaces the installed one.
 - `build.sh` signs the app with a Developer ID certificate (from
   `.env.signing`) when one is available, otherwise an Apple Development
   identity, otherwise ad hoc. A real signature uses the hardened runtime plus
@@ -189,7 +190,7 @@ The app source tree (`Sources/OkWhispr/`):
 
 - `App/`        menu bar scene, app delegate, hotkey wiring, `AppState`.
 - `Hotkey/`     `CGEventTap` on flags-changed; hold right Cmd. Needs Input Monitoring.
-- `Recording/`  `AVCaptureSession` mic capture plus the `WAVWriter`. Do not go
+- `Recording/`  `AVCaptureSession` mic capture. Do not go
   back to `AVAudioEngine`: with AirPods it stops itself on the profile switch and
   needs seconds to restart. All session work stays off the main thread, because
   the event tap callback must return quickly.
@@ -213,6 +214,13 @@ Rules that are easy to break:
   `AppState` there.
 - Do not implement `applicationShouldTerminate` to stay resident. It blocks logout
   and restart.
+- Do not add timers that touch the menu bar icon. Every assignment redraws it on
+  all displays.
+- Do not insert text through the Accessibility API. Electron apps and some browsers
+  do not expose their text fields; it never worked in practice.
+- Never log transcripts or which keys were pressed.
+- `speech-swift` is pinned to a revision in `Package.swift`. After changing it, run
+  all self-tests, also with `HF_ENDPOINT=http://127.0.0.1:9`.
 - Write transcripts to the pasteboard only through `TextInjector`, which restores
   the previous content and keeps the text on this Mac.
 
