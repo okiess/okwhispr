@@ -3,10 +3,10 @@ import OkWhisprCore
 
 /// Places a transcript where the user's cursor is.
 ///
-/// Primary method is direct Accessibility API injection into the focused
-/// AXTextField/AXTextArea. If that fails, we fall back to the universal
-/// pasteboard + synthetic ⌘V approach. The previous pasteboard contents are
-/// restored afterwards so the user's clipboard is left as they found it.
+/// The text goes on the pasteboard and is pasted with a synthetic ⌘V. The
+/// previous pasteboard contents are restored afterwards, so the user's clipboard
+/// is left as they found it. Inserting through the Accessibility API is not an
+/// alternative: Electron apps and some browsers do not expose their text fields.
 ///
 /// Posting a synthetic ⌘V requires Accessibility permission; without it the
 /// text still lands on the pasteboard and the user can paste it manually.
@@ -35,11 +35,6 @@ enum TextInjector {
             AppLogger.log("transcript placed on pasteboard for manual paste. chars=\(text.count)")
             return
         }
-        if AccessibilityTextInjector.inject(text) {
-            AppLogger.log("transcript injected via Accessibility API. chars=\(text.count)")
-            return
-        }
-        AppLogger.log("Accessibility direct inject failed, falling back to ⌘V")
         paste(text)
     }
 
@@ -54,7 +49,7 @@ enum TextInjector {
 
         DispatchQueue.main.asyncAfter(deadline: .now() + restoreDelay) {
             restore.finish(token, currentChangeCount: pasteboard.changeCount)?.write(to: pasteboard)
-            AppLogger.log("transcript pasted via ⌘V fallback. chars=\(text.count)")
+            AppLogger.log("transcript pasted. chars=\(text.count)")
         }
     }
 

@@ -2,8 +2,6 @@ import Foundation
 import AVFoundation
 import CoreGraphics
 import ApplicationServices
-import Carbon.HIToolbox
-import CohereTranscribeASR
 
 /// A hidden command-line test mode that verifies the full transcription
 /// pipeline end-to-end without a microphone. Usage:
