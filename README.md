@@ -98,7 +98,8 @@ other on-device models can be added without touching the recording or UI layers.
 
 While the overlay is dimmed, the microphone is still starting. Start speaking when
 the bars light up. AirPods need about a second, a Studio Display about half a
-second. If a dictation does not work, the overlay briefly shows why.
+second. Dictations that directly follow each other are separated by a space, unless
+you typed something in between. If a dictation does not work, the overlay briefly shows why.
 
 ## Testing the pipeline without a microphone
 

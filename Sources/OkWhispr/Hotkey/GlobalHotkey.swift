@@ -54,6 +54,9 @@ final class GlobalHotkey {
     /// is held (a shortcut such as fn+Left or right-Cmd+C, not a dictation).
     /// The matching key-up then does not fire `onStop`.
     var onCancel: (() -> Void)?
+    /// Called on the main thread when the user presses any key other than the
+    /// hotkey. It does not say which key.
+    var onOtherKey: (() -> Void)?
 
     /// Counts tap re-creations so a device-change recovery is diagnosable in the log.
     private var reactivationCount = 0
@@ -190,6 +193,9 @@ final class GlobalHotkey {
             let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
             perform(machine.flagsChanged(keyCode: keyCode, flags: event.flags.rawValue))
         case .keyDown:
+            // The app's own Cmd-V is not something the user typed.
+            guard event.getIntegerValueField(.eventSourceUnixProcessID) != Int64(getpid()) else { return }
+            onOtherKey?()
             perform(machine.otherKeyDown())
         default:
             break

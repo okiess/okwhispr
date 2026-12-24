@@ -88,6 +88,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         GlobalHotkey.shared.onCancel = { [weak self] in
             self?.appState.cancelRecording()
         }
+        GlobalHotkey.shared.onOtherKey = { [weak self] in
+            self?.appState.userTyped()
+        }
         GlobalHotkey.shared.register(option: SettingsStore.shared.hotkey)
 
         AppLogger.log("OkWhispr launched. engine=\(SettingsStore.shared.engine.displayName)")

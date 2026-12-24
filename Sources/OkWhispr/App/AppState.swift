@@ -39,6 +39,9 @@ final class AppState: ObservableObject {
     private var deviceMonitor: AudioDeviceMonitor?
     /// The finished recording that waits for its transcription.
     private var pendingCapture: AudioRecorder.Capture?
+    /// Puts a space between dictations that directly follow each other.
+    private var joiner = TranscriptJoiner()
+    private var pressedAt: TimeInterval = 0
     private var transcriber: Transcriber?
     private var settings = SettingsStore.shared
 
@@ -281,7 +284,8 @@ final class AppState: ObservableObject {
         }
         errorMessage = nil
         lastTranscript = ""
-        send(.press(at: AudioClock.now))
+        pressedAt = AudioClock.now
+        send(.press(at: pressedAt))
     }
 
     /// Called on hotkey key-up. Stops capture, transcribes, and injects text.
@@ -292,6 +296,11 @@ final class AppState: ObservableObject {
     /// Stops an in-progress capture without transcribing.
     func cancelRecording() {
         send(.cancel)
+    }
+
+    /// The user pressed a key other than the hotkey.
+    func userTyped() {
+        joiner.userTyped()
     }
 
     /// Manual record toggle (used by the menu bar button) for users who prefer
@@ -423,7 +432,7 @@ final class AppState: ObservableObject {
                 if text.isEmpty {
                     AppLogger.log("empty transcript; nothing to inject")
                 } else {
-                    TextInjector.inject(text, autoPaste: autoPaste)
+                    insert(text, language: language, autoPaste: autoPaste)
                 }
                 send(.transcriptionFinished(session, error: nil))
             } catch {
@@ -431,5 +440,17 @@ final class AppState: ObservableObject {
                 send(.transcriptionFinished(session, error: "\(error)"))
             }
         }
+    }
+
+    private func insert(_ text: String, language: String, autoPaste: Bool) {
+        // Without auto-paste the user decides where the text goes.
+        guard autoPaste, Permissions.accessibilityGranted else {
+            TextInjector.inject(text, autoPaste: autoPaste)
+            return
+        }
+        let app = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        TextInjector.inject(
+            joiner.textToInsert(text, app: app, language: language, pressedAt: pressedAt), autoPaste: true)
+        joiner.didInsert(into: app, at: AudioClock.now)
     }
 }
