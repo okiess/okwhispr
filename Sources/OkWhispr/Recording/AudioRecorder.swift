@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+import CoreAudio
 import Accelerate
 import OkWhisprCore
 
@@ -61,6 +62,10 @@ final class AudioRecorder: @unchecked Sendable {
     private static let watchdogInterval: TimeInterval = 0.25
     /// How long to wait after the release for the audio up to the release.
     private static let postRollTimeout: TimeInterval = 0.25
+    /// Bluetooth headsets report a latency of about 10 ms, but the audio arrives
+    /// much later. Their timestamps cannot tell when the last word is complete,
+    /// so the recording continues for this long after the release.
+    private static let bluetoothPostRoll: TimeInterval = 0.25
     private static let postRollPollInterval: TimeInterval = 0.01
 
     // MARK: State
@@ -76,6 +81,7 @@ final class AudioRecorder: @unchecked Sendable {
         var generation = 0
         var startedAt: TimeInterval = 0
         var deviceUID: String?
+        var isBluetooth = false
         /// Restarts since a session last ran for `stableSessionTime`.
         var restarts = 0
         var isFinishing = false
@@ -175,21 +181,22 @@ final class AudioRecorder: @unchecked Sendable {
     private func finishCapture(session: Int, releasedAt: TimeInterval) {
         guard let capture = active, capture.session == session else { return }
         capture.isFinishing = true
-        waitForLastBuffer(of: capture, releasedAt: releasedAt)
+        let recordUntil = releasedAt + (capture.isBluetooth ? Self.bluetoothPostRoll : 0)
+        waitForLastBuffer(of: capture, recordUntil: recordUntil)
     }
 
     /// Audio arrives with a delay, above all over Bluetooth. Stopping at once
     /// would cut off the last syllable.
-    private func waitForLastBuffer(of capture: ActiveCapture, releasedAt: TimeInterval) {
+    private func waitForLastBuffer(of capture: ActiveCapture, recordUntil: TimeInterval) {
         guard active === capture else { return }
-        let isCovered = capture.sink.lastBufferEnd >= releasedAt
-        let timedOut = AudioClock.now >= releasedAt + Self.postRollTimeout
+        let isCovered = capture.sink.lastBufferEnd >= recordUntil
+        let timedOut = AudioClock.now >= recordUntil + Self.postRollTimeout
         guard capture.captureSession != nil, !isCovered, !timedOut else {
             deliver(capture)
             return
         }
         queue.asyncAfter(deadline: .now() + Self.postRollPollInterval) {
-            self.waitForLastBuffer(of: capture, releasedAt: releasedAt)
+            self.waitForLastBuffer(of: capture, recordUntil: recordUntil)
         }
     }
 
@@ -206,6 +213,7 @@ final class AudioRecorder: @unchecked Sendable {
         guard let device = Self.defaultMicrophone() else { throw RecorderError.noInput }
         capture.generation += 1
         capture.deviceUID = device.uniqueID
+        capture.isBluetooth = Self.isBluetooth(device)
 
         let session = AVCaptureSession()
         let input = try AVCaptureDeviceInput(device: device)
@@ -240,6 +248,11 @@ final class AudioRecorder: @unchecked Sendable {
     private static func defaultMicrophone() -> AVCaptureDevice? {
         AudioDeviceMonitor.currentDefaultInputUID().flatMap(AVCaptureDevice.init(uniqueID:))
             ?? AVCaptureDevice.default(for: .audio)
+    }
+
+    private static func isBluetooth(_ device: AVCaptureDevice) -> Bool {
+        let transport = UInt32(bitPattern: device.transportType)
+        return transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE
     }
 
     private func observe(_ session: AVCaptureSession, of capture: ActiveCapture) {
