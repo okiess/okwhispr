@@ -169,7 +169,7 @@ enum TranscribeCLI {
             let src = CGEventSource(stateID: .hidSystemState)
             if let down = CGEvent(keyboardEventSource: src, virtualKey: CGKeyCode(option.keyCode), keyDown: true) {
                 down.type = .flagsChanged
-                down.flags = option.flag
+                down.flags = option.syntheticFlags
                 down.post(tap: .cgSessionEventTap)
             }
             try? await Task.sleep(nanoseconds: 250_000_000)
