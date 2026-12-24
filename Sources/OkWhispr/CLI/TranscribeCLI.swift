@@ -20,7 +20,7 @@ enum TranscribeCLI {
     static func launchIfRequested(_ arguments: [String]) -> Bool {
         // A hotkey self-test (no physical keypress needed). Checked first so it
         // never loads the heavy model.
-        if launchHotkeySelftest(arguments) {
+        if launchHotkeySelftest(arguments) || RecordSelftest.launchIfRequested(arguments) {
             return true
         }
         guard let idx = arguments.firstIndex(of: "--transcribe"), arguments.count > idx + 1 else {

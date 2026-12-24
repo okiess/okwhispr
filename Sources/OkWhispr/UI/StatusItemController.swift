@@ -54,7 +54,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         switch appState.phase {
         case .idle:
             symbol = appState.modelReady ? "mic" : "arrow.down.circle"
-        case .listening:
+        case .starting, .listening:
             symbol = "mic.fill"
         case .transcribing:
             symbol = "waveform"
@@ -70,6 +70,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         switch appState.phase {
         case .idle:
             return appState.modelReady ? L.tooltipReady : L.tooltipPreparing
+        case .starting:
+            return L.statusStarting
         case .listening:
             return L.tooltipListening
         case .transcribing:
@@ -143,6 +145,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             return appState.modelReady
                 ? L.statusReady(languageCode: settings.language)
                 : L.statusPreparing(percent: appState.modelProgress * 100)
+        case .starting:
+            return L.statusStarting
         case .listening:
             return L.statusListening
         case .transcribing:
@@ -153,7 +157,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private var toggleTitle: String {
         switch appState.phase {
         case .idle: return L.toggleStart
-        case .listening: return L.toggleStop
+        case .starting, .listening: return L.toggleStop
         case .transcribing: return L.toggleWorking
         }
     }

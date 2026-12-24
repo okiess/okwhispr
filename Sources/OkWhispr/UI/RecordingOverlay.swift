@@ -61,7 +61,7 @@ final class RecordingOverlayController {
         switch phase {
         case .idle:
             hide()
-        case .listening:
+        case .starting, .listening:
             guard SettingsStore.shared.showOverlay else { return }
             show(mode: .listening)
         case .transcribing:
